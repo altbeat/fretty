@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mighty_plug_manager/bluetooth/bleMidiHandler.dart';
 import 'package:mighty_plug_manager/fretty/amp.dart';
 import 'package:mighty_plug_manager/fretty/app.dart';
+import 'package:mighty_plug_manager/fretty/recorder.dart';
 import 'package:mighty_plug_manager/fretty/tone.dart';
 import 'package:mighty_plug_manager/fretty/ui/add_song.dart';
 import 'package:mighty_plug_manager/fretty/ui/knob.dart';
@@ -51,6 +53,7 @@ void main() {
   late FakeAmp fake;
   late ToneStore store;
   late Amp amp;
+  late FakePhone phone;
 
   setUpAll(() async {
     BLEMidiHandler.instance().bleController = FakeAmp();
@@ -426,7 +429,8 @@ void main() {
           await until(() => amp.status == AmpStatus.notFound);
         }
       });
-      await t.pumpWidget(FrettyApp(amp: amp));
+      phone = FakePhone(t);
+      await t.pumpWidget(FrettyApp(amp: amp, recorder: Recorder()));
       await settle(t);
     }
 
@@ -491,6 +495,75 @@ void main() {
         await t.tap(find.text('Connected'));
         await settle(t);
         await shot(t, '${name}9_amp');
+        await close(t);
+      });
+    }
+
+    for (final (name, h, text) in [
+      ('', 780.0, 1.0),
+      ('small_', 600.0, 1.0),
+      ('bigtext_', 780.0, 1.35)
+    ]) {
+      testWidgets('record $name', (t) async {
+        await frame(t, h: h, text: text);
+        await open(t);
+        amp.play(quick('lead'));
+        await t.tap(find.text('Record'));
+        await settle(t);
+        expect(phone.calls, contains('arm'));
+        await shot(t, '${name}20_record_nothing');
+
+        await phone.tell({'state': 'READY', 'music': 'MIGHTY LITE BT'});
+        await settle(t);
+        // tone and Bluetooth music together
+        expect(fake.usbMode, 0x11);
+        expect(phone.calls, contains('label Lead'));
+        await phone.play(.3, 40, recording: false);
+        await settle(t);
+        await shot(t, '${name}21_record_ready');
+
+        await t.ensureVisible(find.bySemanticsLabel('Record').first);
+        await t.tap(find.bySemanticsLabel('Record').first);
+        await phone.tell({'state': 'RECORDING', 'music': 'MIGHTY LITE BT'});
+        await phone.play(.9, 60);
+        await settle(t);
+        expect(phone.calls, contains('record'));
+        await shot(t, '${name}22_recording');
+
+        // switching the tone goes on while recording
+        await t.tap(find.text('Tones'));
+        await settle(t);
+        await t.tap(find.text('Clean'));
+        await settle(t);
+        expect(phone.calls, contains('label Clean'));
+        expect(fake.usbMode, 0x11);
+        await t.tap(find.byTooltip('Back to tones'));
+        await settle(t);
+        await t.tap(find.text('Laptop'));
+        await settle(t);
+        await shot(t, '${name}23_laptop_while_recording');
+        await t.tap(find.text('Record'));
+        await settle(t);
+
+        phone.files = [
+          {'id': 'content://1', 'name': 'Lead 2026-12-27 18-04-11', 'ms': 72000},
+          {'id': 'content://2', 'name': 'Purple Rain Solo 2026-12-27 17-58-40', 'ms': 3725000},
+        ];
+        await phone.tell({'state': 'READY', 'saved': 3});
+        await settle(t);
+        await t.dragUntilVisible(find.text('1:12'),
+            find.byType(ListView).first, const Offset(0, -120));
+        await settle(t);
+        await shot(t, '${name}24_recordings');
+
+        await phone.tell({
+          'state': 'NO_AMP',
+          'saved': 4,
+          'problem': 'The USB cable came out. The recording is saved.'
+        });
+        await settle(t);
+        // the laptop settings come back once the phone lets go
+        expect(fake.usbMode, 1);
         await close(t);
       });
     }
@@ -574,3 +647,44 @@ void main() {
 
 Tone quickCopy(ToneStore s) =>
     s.quick.first.copyWith(title: 'My song', part: 'Solo');
+
+/// Stands in for the Kotlin recorder.
+class FakePhone {
+  FakePhone(this.t) {
+    _messenger.setMockMethodCallHandler(_channel, (call) async {
+      calls.add(call.arguments == null
+          ? call.method
+          : '${call.method} ${call.arguments}');
+      if (call.method == 'list') return files;
+      return state;
+    });
+    addTearDown(() => _messenger.setMockMethodCallHandler(_channel, null));
+  }
+  static const _channel = MethodChannel('fretty/recorder');
+  final WidgetTester t;
+  final List<String> calls = [];
+  List<Map<String, Object>> files = [];
+  Map<String, Object?> state = {'state': 'NO_AMP', 'saved': 0};
+
+  TestDefaultBinaryMessenger get _messenger =>
+      t.binding.defaultBinaryMessenger;
+
+  Future<void> _send(String method, Object argument) =>
+      _messenger.handlePlatformMessage(
+          _channel.name,
+          const StandardMethodCodec()
+              .encodeMethodCall(MethodCall(method, argument)),
+          (_) {});
+
+  Future<void> tell(Map<String, Object?> s) {
+    state = s;
+    return _send('state', s);
+  }
+
+  Future<void> play(double loud, int count, {bool recording = true}) async {
+    for (int i = 0; i < count; i++) {
+      final v = loud * (.35 + .65 * math.sin(i * .5).abs()) * (i % 3 + 2) / 4;
+      await _send('level', {'level': v, 'ms': recording ? 42000 + i * 60 : 0});
+    }
+  }
+}

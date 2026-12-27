@@ -10,6 +10,7 @@ import 'package:path/path.dart' as path;
 
 import 'fretty/amp.dart';
 import 'fretty/app.dart';
+import 'fretty/recorder.dart';
 import 'fretty/tone.dart';
 import 'platform/platformUtils.dart';
 import 'platform/simpleSharedPrefs.dart';
@@ -41,5 +42,6 @@ Future<void> main() async {
   final store = ToneStore(file);
   await store.load();
 
-  runApp(FrettyApp(amp: Amp(store), navigatorKey: navigatorKey));
+  runApp(FrettyApp(
+      amp: Amp(store), recorder: Recorder(), navigatorKey: navigatorKey));
 }

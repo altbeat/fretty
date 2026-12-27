@@ -3,17 +3,20 @@ import 'package:flutter/services.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../amp.dart';
+import '../recorder.dart';
 import '../tone.dart';
 import 'add_song.dart';
 import 'amp_sheet.dart';
 import 'laptop_view.dart';
 import 'look.dart';
+import 'record_view.dart';
 import 'tone_page.dart';
 import 'tuner_page.dart';
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.amp});
+  const HomePage({super.key, required this.amp, required this.recorder});
   final Amp amp;
+  final Recorder recorder;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -21,6 +24,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Amp get amp => widget.amp;
+  Recorder get recorder => widget.recorder;
   bool? _awake;
 
   @override
@@ -29,15 +33,27 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     amp.addListener(_keepAwake);
     amp.store.addListener(_keepAwake);
+    amp.addListener(_follow);
+    recorder.addListener(_follow);
     amp.start();
+    recorder.update();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     amp.removeListener(_keepAwake);
+    amp.removeListener(_follow);
+    recorder.removeListener(_follow);
     amp.store.removeListener(_keepAwake);
     super.dispose();
+  }
+
+  /// While the phone records, the amp sends tone and music together, and the
+  /// recording is named after the tone.
+  void _follow() {
+    amp.forPhone = recorder.armed;
+    recorder.setLabel(amp.tone?.fullName ?? 'Guitar');
   }
 
   void _keepAwake() {
@@ -49,7 +65,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) amp.appVisible(true);
+    if (state == AppLifecycleState.resumed) {
+      amp.appVisible(true);
+      _tab == 1 ? recorder.arm() : recorder.update();
+    }
     if (state == AppLifecycleState.paused) amp.appVisible(false);
   }
 
@@ -60,6 +79,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _leave() async {
+    if (recorder.armed) {
+      // the amp has to keep sending the music, so stay in the background
+      await recorder.toBack();
+      return;
+    }
     // let go of the amp properly, or it can't be found on the next start
     amp.disconnect();
     await Future.delayed(const Duration(milliseconds: 200));
@@ -86,8 +110,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               bottom: false,
               child: ListenableBuilder(
                 listenable: Listenable.merge([amp, amp.store]),
-                builder: (context, _) =>
-                    _tab == 0 ? _list(context) : LaptopView(amp: amp),
+                builder: (context, _) => switch (_tab) {
+                  0 => _list(context),
+                  1 => RecordView(amp: amp, recorder: recorder),
+                  _ => LaptopView(amp: amp),
+                },
               ),
             ),
             bottomNavigationBar: _Tabs(
@@ -171,7 +198,11 @@ class _Tabs extends StatelessWidget {
         child: SafeArea(
           top: false,
           child: Row(children: [
-            for (final (i, name) in const [(0, 'Tones'), (1, 'Laptop')])
+            for (final (i, name) in const [
+              (0, 'Tones'),
+              (1, 'Record'),
+              (2, 'Laptop')
+            ])
               Expanded(
                 child: Semantics(
                   button: true,

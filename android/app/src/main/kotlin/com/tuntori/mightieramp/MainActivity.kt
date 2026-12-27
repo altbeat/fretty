@@ -44,8 +44,63 @@ class MainActivity: FlutterActivity() {
         GeneratedPluginRegistrant.registerWith(flutterEngine);
 
         configureFileSaveAPI(flutterEngine);
+        configureRecorder(flutterEngine)
     }
 
+
+    private fun recorderState(): Map<String, Any?> = mapOf(
+        "state" to Recorder.state.name,
+        "problem" to Recorder.problem,
+        "details" to Recorder.details,
+        "music" to Recorder.musicOutput(),
+        "saved" to Recorder.saved,
+        "playing" to Recordings.playing,
+        "canShare" to (android.os.Build.VERSION.SDK_INT >= 29))
+
+    private fun configureRecorder(flutterEngine: FlutterEngine) {
+        Recorder.attach(applicationContext)
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "fretty/recorder")
+        val tell = { channel.invokeMethod("state", recorderState()) }
+        Recorder.onState = tell
+        Recordings.onPlaying = tell
+        Recorder.onLevel = { level, ms ->
+            channel.invokeMethod("level", mapOf("level" to level, "ms" to ms))
+        }
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "state" -> {}
+                "arm" -> Recorder.arm()
+                "close" -> Recorder.close()
+                "record" -> Recorder.record()
+                "stop" -> Recorder.stop()
+                "label" -> Recorder.label = call.arguments as? String ?: "Guitar"
+                "play" -> Recordings.play(applicationContext, call.arguments as String)
+                "stopPlaying" -> Recordings.stopPlaying()
+                "share" -> Recordings.share(this, call.arguments as String)
+                "delete" -> Recordings.delete(applicationContext, call.arguments as String)
+                "bluetoothSettings" ->
+                    startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
+                "toBack" -> moveTaskToBack(true)
+                "list" -> {
+                    Recordings.list(applicationContext) { result.success(it) }
+                    return@setMethodCallHandler
+                }
+                else -> {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+            }
+            result.success(recorderState())
+        }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        // the recorder goes on without the screen
+        Recorder.onState = null
+        Recorder.onLevel = null
+        Recordings.onPlaying = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
 
     fun configureFileSaveAPI(@NonNull flutterEngine: FlutterEngine)
     {

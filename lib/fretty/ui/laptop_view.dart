@@ -14,7 +14,7 @@ class LaptopView extends StatelessWidget {
   Widget build(BuildContext context) {
     final on = amp.speakerOnly;
     final usb = amp.store.usb;
-    final ready = amp.connected && !amp.busy;
+    final ready = amp.connected && !amp.busy && !amp.forPhone;
     return ListView(
       key: const PageStorageKey('laptop'),
       padding: const EdgeInsets.fromLTRB(Look.side, 4, Look.side, 24),
@@ -27,12 +27,19 @@ class LaptopView extends StatelessWidget {
             style: Look.note),
         const SizedBox(height: 18),
         _speaker(on, ready),
-        const SizedBox(height: 14),
-        _hear('Guitar Rig open', on ? 'Your guitar through Guitar Rig' : null),
-        _hear('Guitar Rig closed', on ? 'Silence from the guitar' : null),
-        if (!amp.connected) ...[
+        if (on) ...[
           const SizedBox(height: 14),
-          const Text('Connect the amp to change these.', style: Look.note),
+          _hear('Guitar Rig open', 'Your guitar through Guitar Rig'),
+          _hear('Guitar Rig closed', 'Silence from the guitar'),
+        ],
+        if (!ready && !amp.busy) ...[
+          const SizedBox(height: 14),
+          Text(
+              amp.forPhone
+                  ? 'The phone has the USB cable now and is recording from it. '
+                      'Plug the amp into the laptop to use this page.'
+                  : 'Connect the amp to change these.',
+              style: Look.note),
         ],
         const SizedBox(height: 26),
         const Text('USB settings', style: Look.heading),
@@ -143,7 +150,7 @@ class LaptopView extends StatelessWidget {
         ),
       );
 
-  Widget _hear(String when, String? what) => Container(
+  Widget _hear(String when, String what) => Container(
         padding: const EdgeInsets.symmetric(vertical: 10),
         decoration: const BoxDecoration(
             border: Border(bottom: BorderSide(color: Look.line))),
@@ -151,7 +158,7 @@ class LaptopView extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(when, style: Look.body),
-            Text(what ?? 'The amp plays your tone as usual', style: Look.note),
+            Text(what, style: Look.note),
           ],
         ),
       );

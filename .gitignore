@@ -50,3 +50,4 @@ app.*.map.json
 
 #signing key made during a build
 /android/app/*.jks
+/android/app/src/main/jniLibs/

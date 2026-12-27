@@ -168,8 +168,28 @@ class Amp extends ChangeNotifier with _Connection {
     return List<int>.unmodifiable(b);
   }();
 
+  bool _forPhone = false;
+
+  /// The phone holds the amp's USB port and records from it. The amp then has
+  /// to send your tone and the Bluetooth music together.
+  bool get forPhone => _forPhone;
+  set forPhone(bool on) {
+    if (on == _forPhone) return;
+    _forPhone = on;
+    if (on && speakerOnly) {
+      if (connected && !_busy) {
+        setSpeakerOnly(false);
+      } else {
+        store.setUsb((u) => u.speakerOnly = false);
+      }
+    }
+    _sendUsbMode();
+    notifyListeners();
+  }
+
   void setSpeakerOnly(bool on) {
     if (on == speakerOnly || _busy || !connected) return;
+    if (on && _forPhone) return;
     if (on) {
       _flushTweak();
       store.setUsb((u) => u.speakerOnly = true);
@@ -200,6 +220,10 @@ class Amp extends ChangeNotifier with _Connection {
   void _sendUsbMode() {
     if (!connected || speakerOnly) return;
     final u = store.usb;
+    if (_forPhone) {
+      _usb.setUsbMode(0x11);
+      return;
+    }
     _usb.setUsbMode(switch (u.mode) {
       UsbMode.plain => 0,
       UsbMode.tone => u.loopback ? 0x11 : 1,
@@ -473,6 +497,7 @@ class Amp extends ChangeNotifier with _Connection {
       _onAmp[i] = _storedBytes(i);
     }
     _lastChannel = device.selectedChannel;
+    if (_forPhone) _sendUsbMode();
     if (speakerOnly) {
       _speakerNow();
     } else if (_tone != null && !_isAmpOwn(_tone!)) {
