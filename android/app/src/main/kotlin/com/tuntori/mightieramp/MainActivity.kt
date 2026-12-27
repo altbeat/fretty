@@ -52,7 +52,8 @@ class MainActivity: FlutterActivity() {
         "state" to Recorder.state.name,
         "problem" to Recorder.problem,
         "details" to Recorder.details,
-        "music" to Recorder.musicOutput(),
+        "sound" to Recorder.soundGoesTo(),
+        "last" to Recorder.last,
         "saved" to Recorder.saved,
         "playing" to Recordings.playing,
         "canShare" to (android.os.Build.VERSION.SDK_INT >= 29))

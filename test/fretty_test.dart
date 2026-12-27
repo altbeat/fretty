@@ -513,10 +513,14 @@ void main() {
         expect(phone.calls, contains('arm'));
         await shot(t, '${name}20_record_nothing');
 
-        await phone.tell({'state': 'READY', 'music': 'WH-1000XM4'});
+        await phone.tell({'state': 'READY', 'sound': 'usb'});
+        await settle(t);
+        expect(find.textContaining('silent while the cable'), findsOneWidget);
+        await shot(t, '${name}19_record_sound_lost');
+        await phone.tell({'state': 'READY', 'sound': 'bluetooth:WH-1000XM4'});
         await settle(t);
         expect(find.textContaining('not the amp'), findsOneWidget);
-        await phone.tell({'state': 'READY', 'music': 'MIGHTY LITE BT'});
+        await phone.tell({'state': 'READY', 'sound': 'bluetooth:MIGHTY LITE BT'});
         await settle(t);
         // tone and Bluetooth music together
         expect(fake.usbMode, 0x11);
@@ -527,7 +531,7 @@ void main() {
 
         await t.ensureVisible(find.byKey(const ValueKey('record-button')));
         await t.tap(find.byKey(const ValueKey('record-button')));
-        await phone.tell({'state': 'RECORDING', 'music': 'MIGHTY LITE BT'});
+        await phone.tell({'state': 'RECORDING', 'sound': 'bluetooth:MIGHTY LITE BT'});
         await phone.play(.9, 60);
         await settle(t);
         expect(phone.calls, contains('record'));
@@ -552,7 +556,12 @@ void main() {
           {'id': 'content://1', 'name': 'Lead 2026-12-27 18-04-11', 'ms': 72000},
           {'id': 'content://2', 'name': 'Purple Rain Solo 2026-12-27 17-58-40', 'ms': 3725000},
         ];
-        await phone.tell({'state': 'READY', 'saved': 3});
+        await phone.tell({
+          'state': 'READY',
+          'saved': 3,
+          'last': 'Last recording: 72 s, loudest 43%',
+          'details': 'NUX Mighty Lite (1fc9:8260) class 1, 2 ch, 24 bit, 48000 Hz'
+        });
         await settle(t);
         await t.dragUntilVisible(find.text('1:12'),
             find.byType(ListView).first, const Offset(0, -120));

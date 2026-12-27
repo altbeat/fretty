@@ -9,9 +9,11 @@ import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
+import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.MediaRouter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -48,6 +50,9 @@ object Recorder {
         private set
     var details = ""
         private set
+    /** What the latest recording measured, to tell a silent file from silent playback. */
+    var last = ""
+        private set
     var label = "Guitar"
     var saved = 0 // counts finished recordings, so that the list knows to refresh
         private set
@@ -66,6 +71,7 @@ object Recorder {
     @Volatile private var reading = false
     @Volatile private var writer: WavWriter? = null
     private val writerLock = Object()
+    private var filePeak = 0 // under writerLock
     private var nominalRate = 48000
     private var bits = 24
     @Volatile private var framesSeen = 0L
@@ -125,12 +131,50 @@ object Recorder {
         }
     }
 
-    /** The Bluetooth speaker music goes to, if any. */
-    fun musicOutput(): String? {
-        if (!attached || Build.VERSION.SDK_INT < 23) return null
-        return audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            .firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
-            ?.productName?.toString()
+    private val mediaSound = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+
+    /**
+     * Where the phone's sound goes right now. "bluetooth:name", "usb", or "phone".
+     *
+     * Android picks the device that was connected last, so plugging in the amp
+     * takes the sound away from Bluetooth, to a port that is busy recording.
+     */
+    fun soundGoesTo(): String {
+        if (!attached || Build.VERSION.SDK_INT < 23) return "phone"
+        val outputs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val used = if (Build.VERSION.SDK_INT >= 33) {
+            audio.getAudioDevicesForAttributes(mediaSound)
+        } else {
+            @Suppress("DEPRECATION")
+            val route = (app.getSystemService(Context.MEDIA_ROUTER_SERVICE) as MediaRouter)
+                .getSelectedRoute(MediaRouter.ROUTE_TYPE_LIVE_AUDIO)
+            val name = route?.name?.toString()
+            val bluetooth = outputs.filter { isBluetooth(it) }
+            val usbOut = outputs.filter { isUsb(it) }
+            when {
+                bluetooth.any { it.productName?.toString() == name } || usbOut.isEmpty() -> bluetooth
+                else -> usbOut
+            }
+        }
+        used.firstOrNull { isBluetooth(it) }?.let { return "bluetooth:${it.productName}" }
+        return if (used.any { isUsb(it) }) "usb" else "phone"
+    }
+
+    private fun isBluetooth(d: AudioDeviceInfo) =
+        d.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || d.type == 26 // LE headset
+
+    private fun isUsb(d: AudioDeviceInfo) =
+        d.type == AudioDeviceInfo.TYPE_USB_DEVICE || d.type == 22 || // USB headset
+            d.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+
+    /** A place where a recording can really be heard while the cable is in. */
+    fun audibleOutput(): AudioDeviceInfo? {
+        if (Build.VERSION.SDK_INT < 23) return null
+        val outputs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        return outputs.firstOrNull { isBluetooth(it) }
+            ?: outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
     }
 
     private fun tell() {
@@ -213,7 +257,7 @@ object Recorder {
             handle = UsbSound.start(c.fileDescriptor, endpoint, packet, frame, rate * frame)
             if (handle == 0L) throw IllegalStateException("no memory")
             details += ", $rate Hz"
-            startReading(SampleConverter(channels, sampleBytes), frame)
+            startReading(SampleConverter(channels, sampleBytes, f[7]), frame)
 
             wake = (app.getSystemService(Context.POWER_SERVICE) as PowerManager)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "fretty:recorder")
@@ -300,6 +344,7 @@ object Recorder {
                     writer?.let { w ->
                         try {
                             w.write(out, length)
+                            if (convert.peak > filePeak) filePeak = convert.peak
                             ms = w.bytes / w.frame * 1000 / nominalRate
                         } catch (e: java.io.IOException) {
                             main.post { stop("The phone's storage is full") }
@@ -325,7 +370,10 @@ object Recorder {
             val name = label.replace(Regex("[^\\p{L}\\p{N} ._-]"), "").trim().take(60)
             val file = File(Recordings.workFolder(app), "${name.ifEmpty { "Guitar" }} $stamp.wav")
             val w = WavWriter(file, bits, nominalRate)
-            synchronized(writerLock) { writer = w }
+            synchronized(writerLock) {
+                filePeak = 0
+                writer = w
+            }
             startedAt = SystemClock.elapsedRealtime()
             change(State.RECORDING)
         } catch (e: java.io.IOException) {
@@ -336,7 +384,7 @@ object Recorder {
     fun stop(why: String = "") {
         if (state != State.RECORDING) return
         finishFile()
-        change(State.READY, why)
+        change(State.READY, why.ifEmpty { if (filePeak < 100) "That recording is silent" else "" })
         waitIdle()
     }
 
@@ -352,6 +400,8 @@ object Recorder {
         } catch (e: java.io.IOException) {
             Log.w(TAG, "finish", e)
         }
+        val loudest = filePeak * 100 / 32768
+        last = "Last recording: ${w.bytes / w.frame / nominalRate} s, loudest $loudest%"
         Recordings.publish(app, w.file) { recordingSaved() }
     }
 

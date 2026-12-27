@@ -29,6 +29,12 @@ class Recorder extends ChangeNotifier {
 
   /// The Bluetooth speaker that music goes to, when there is one.
   String? music;
+
+  /// Android sends the phone's sound to the USB port, where nobody hears it.
+  bool soundLost = false;
+
+  /// How the latest recording measured.
+  String last = '';
   bool get musicOnAmp =>
       music != null &&
       RegExp('nux|mighty|nga', caseSensitive: false).hasMatch(music!);
@@ -68,7 +74,10 @@ class Recorder extends ChangeNotifier {
     };
     problem = m['problem'] as String? ?? '';
     details = m['details'] as String? ?? '';
-    music = m['music'] as String?;
+    final sound = m['sound'] as String? ?? 'phone';
+    music = sound.startsWith('bluetooth:') ? sound.substring(10) : null;
+    soundLost = armed && sound == 'usb';
+    last = m['last'] as String? ?? '';
     canShare = m['canShare'] as bool? ?? true;
     playing = m['playing'] as String?;
     if (!armed) meter.value = Meter.empty;

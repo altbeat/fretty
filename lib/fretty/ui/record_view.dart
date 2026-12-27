@@ -69,6 +69,12 @@ class _RecordViewState extends State<RecordView> {
               ),
             for (final r in rec.recordings)
               _RecordingRow(key: ValueKey(r.id), rec: rec, r: r),
+            if (rec.details.isNotEmpty || rec.last.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Text([rec.last, rec.details].where((s) => s.isNotEmpty).join('\n'),
+                  style: const TextStyle(
+                      fontSize: 13, height: 1.35, color: Look.soft)),
+            ],
           ],
         ),
       );
@@ -122,7 +128,10 @@ class _RecordViewState extends State<RecordView> {
                 ? 'Phone music plays through the amp'
                 : rec.music != null
                     ? 'Phone music goes to ${rec.music}, not the amp'
-                    : 'For music, choose the amp in Bluetooth settings',
+                    : rec.soundLost
+                        ? 'Music is silent while the cable is in. Tap the amp '
+                            'in Bluetooth settings to bring it back'
+                        : 'For music, tap the amp in Bluetooth settings',
             action: rec.musicOnAmp ? null : 'Open',
             onTap: rec.openBluetoothSettings),
       ],

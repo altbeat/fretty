@@ -175,6 +175,13 @@ object Recordings {
         try {
             player = MediaPlayer().apply {
                 if (id.startsWith("content:")) setDataSource(app, Uri.parse(id)) else setDataSource(id)
+                setAudioAttributes(android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                if (Build.VERSION.SDK_INT >= 28 && Recorder.armed) {
+                    // the default would be the USB port that we are holding
+                    preferredDevice = Recorder.audibleOutput()
+                }
                 setOnCompletionListener { stopPlaying() }
                 setOnErrorListener { _, _, _ -> stopPlaying(); true }
                 setOnPreparedListener { it.start() }
