@@ -81,6 +81,13 @@ jobs:
 
       - run: flutter build apk --release --target-platform android-arm64 --build-number ${{ github.run_number }}
 
+      - name: Read a song pack with the app's own QR library
+        run: |
+          JAR=$(find ~/.gradle/caches/modules-2 -path '*com.google.zxing/core*' -name 'core-*.jar' ! -name '*sources*' | head -1)
+          echo "$JAR"
+          mkdir -p /tmp/q && javac -cp "$JAR" -d /tmp/q native/QrTest.java
+          java -cp "/tmp/q:$JAR" QrTest test/pack.png test/pack.txt
+
       - name: Publish the app file
         env:
           GH_TOKEN: ${{ github.token }}

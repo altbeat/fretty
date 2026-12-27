@@ -117,6 +117,13 @@ class ToneCodeError implements Exception {
   const ToneCodeError(this.message);
 }
 
+/// Several songs that came in one QR code.
+class TonePack {
+  final String name;
+  final List<Tone> tones;
+  const TonePack(this.name, this.tones);
+}
+
 /// Reads what is inside a tone QR code.
 ///
 /// Two kinds exist: the amp maker's own, which holds only the sound, and ours,
@@ -124,7 +131,42 @@ class ToneCodeError implements Exception {
 class ToneCode {
   static const nuxPrefix = 'nux://MightyAmp:';
   static const frettyPrefix = 'fretty1:';
+  static const packPrefix = 'frettypack1:';
   static const _nuxHeaderIds = [0x13, 0x14];
+
+  static bool isPack(String text) => text.contains(packPrefix);
+
+  /// One code that holds many songs. The knob values are stored knob by knob
+  /// across all songs, because that packs smaller than song by song.
+  static TonePack parsePack(String text) {
+    try {
+      final b64 =
+          text.substring(text.indexOf(packPrefix) + packPrefix.length).trim();
+      final raw = zlib.decode(base64Url.decode(base64Url.normalize(b64)));
+      final headLength = raw[0] * 256 + raw[1];
+      final head =
+          jsonDecode(utf8.decode(raw.sublist(2, 2 + headLength))) as Map;
+      final data = raw.sublist(2 + headLength);
+      final list = head['s'] as List;
+      final n = list.length;
+      if (n == 0 || data.length != n * toneLength) {
+        throw const FormatException();
+      }
+      return TonePack((head['n'] ?? '') as String, [
+        for (final (k, s) in list.indexed)
+          Tone(
+              id: '',
+              title: s[0] as String,
+              part: s[1] as String,
+              guitar: GuitarSetup.fromJson(s[2]),
+              bytes: _tidy([
+                for (int i = 0; i < toneLength; i++) data[i * n + k]
+              ])),
+      ]);
+    } catch (_) {
+      throw const ToneCodeError('This QR code is damaged.');
+    }
+  }
 
   static Tone parse(String text) {
     try {
@@ -309,6 +351,20 @@ class ToneStore extends ChangeNotifier {
     _songs.insert(0, song);
     _changed();
     return song;
+  }
+
+  /// True when this exact tone is already in the list.
+  bool has(Tone t) => _songs.any((s) =>
+      s.title == t.title && s.part == t.part && listEquals(s.bytes, t.bytes));
+
+  /// Adds many at once, in the order given.
+  void addSongs(List<Tone> tones) {
+    final now = DateTime.now().microsecondsSinceEpoch;
+    _songs.insertAll(0, [
+      for (final (i, t) in tones.indexed)
+        t.copyWith(id: 'song-$now-$i', quick: false)
+    ]);
+    _changed();
   }
 
   void setDetails(Tone t, String title, String part, GuitarSetup guitar) {

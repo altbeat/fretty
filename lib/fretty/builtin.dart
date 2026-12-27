@@ -11,7 +11,7 @@ final List<Tone> quickTones = [
       guitar: const GuitarSetup(Pickup.neckMiddle, 8, 8),
       bytes: base64Decode(
           'AABOAgBBQUEEAgAAAAAAAAAAAAAjMgAAAAAAKEgwODwAAAAAAAAAAAAAAAAA'
-          'AAAAACgyAAAAADwkAAAAAEscAAAAAAAAAC0gAAAAAAAAMgBkAAAAMgAAAAAA'
+          'AAAAACgyAAAAADwkAAAAAEscAAAAAAAAAC0gAAAAAAAAMhJAAAAAMgAAAAAA'
           'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
   Tone(
       id: 'blues',
@@ -20,7 +20,7 @@ final List<Tone> quickTones = [
       guitar: const GuitarSetup(Pickup.neck, 8, 7),
       bytes: base64Decode(
           'AAAGAgBBQQEEAgAAAAAAAAAAAAA6MioAAAAAOEQuPjgAAAAAAAAAAAAAAAAA'
-          'AAAAACgyAAAAADwkAAAAAC0PDgAAAAAAACocAAAAAAAAMgBkAAAAIQAAAAAA'
+          'AAAAACgyAAAAADwkAAAAAC0PDgAAAAAAACocAAAAAAAAMhJAAAAAIQAAAAAA'
           'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
   Tone(
       id: 'crunch',
@@ -29,7 +29,7 @@ final List<Tone> quickTones = [
       guitar: const GuitarSetup(Pickup.bridge, 9, 8),
       bytes: base64Decode(
           'AABOCwABQUEBBwAAAAAAAAAAAAAjMgAAAAAAOjoyQDo3AAAAAAAAAAAAAAAA'
-          'AAAAABk3AAAAADwkAAAAAEscAAAAAAAAACMUMgAAAAAAMgBkAAAAQwAAAAAA'
+          'AAAAABk3AAAAADwkAAAAAEscAAAAAAAAACMUMgAAAAAAMhowAAAAQwAAAAAA'
           'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
   Tone(
       id: 'distortion',
@@ -38,7 +38,7 @@ final List<Tone> quickTones = [
       guitar: const GuitarSetup(Pickup.bridge, 10, 8),
       bytes: base64Decode(
           'AABODAABQUEBCQAAAAAAAAAAAAAjMgAAAAAASjgyQDg0AAAAAAAAAAAAAAAA'
-          'AAAAACotAAAAADwkAAAAAEscAAAAAAAAACMQMgAAAAAAMgBkAAAAMgAAAAAA'
+          'AAAAACotAAAAADwkAAAAAEscAAAAAAAAACMQMgAAAAAAMhowAAAAMgAAAAAA'
           'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
   Tone(
       id: 'lead',
@@ -47,7 +47,7 @@ final List<Tone> quickTones = [
       guitar: const GuitarSetup(Pickup.bridge, 10, 7),
       bytes: base64Decode(
           'AAAFDgABQQICCwAAAAAAAAAAAAAcN0IAAAAAPDosRDQyAAAAAAAAAAAAAAAA'
-          'AAAAACoyAAAAADwkAAAAAF8eHAAAAAAAADQaMgAAAAAAMgBkAAAAMgAAAAAA'
+          'AAAAACoyAAAAADwkAAAAAC0eHAAAAAAAADQaMgAAAAAAMiAiAAAAMgAAAAAA'
           'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
   Tone(
       id: 'dreamy',
@@ -56,7 +56,7 @@ final List<Tone> quickTones = [
       guitar: const GuitarSetup(Pickup.neckMiddle, 8, 7),
       bytes: base64Decode(
           'AABOAQBBAwECAQAAAAAAAAAAAAAjMgAAAAAALkIyNzYAAAAAAAAAAAAAAAAA'
-          'AAAAACgyAAAANDccAAAAAF8mIgAAAAAAAE40MAAAAAAAMgBkAAAAMgAAAAAA'
+          'AAAAACgyAAAANDccAAAAAF8mIgAAAAAAAE40MAAAAAAAMhJAAAAAMgAAAAAA'
           'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
   Tone(
       id: 'metal',
@@ -65,7 +65,7 @@ final List<Tone> quickTones = [
       guitar: const GuitarSetup(Pickup.bridge, 10, 10),
       bytes: base64Decode(
           'AAAFEAABQUEBDQAAAAAAAAAAAAAMOlAAAAAAQjQ4Ljo6AAAAAAAAAAAAAAAA'
-          'AAAAADogAAAAADwkAAAAAEscAAAAAAAAABwKMgAAAAAAMgBkAAAAMgAAAAAA'
+          'AAAAADogAAAAADwkAAAAAEscAAAAAAAAABwKMgAAAAAAMiAiAAAAMgAAAAAA'
           'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
 ];
 
@@ -78,7 +78,7 @@ final List<Tone> songTones = [
       guitar: const GuitarSetup(Pickup.neckMiddle, 8, 8),
       bytes: base64Decode(
           'AABOBwBBAQECBQAAAAAAAAAAAAAjMgAAAAAAGlAwND4yAAAAAAAAAAAAAAAA'
-          'AAAAACgyAAAANz4kAAAAAEsWEgAAAAAAADomNwAAAAAAMgBkAAAAMgAAAAAA'
+          'AAAAACgyAAAANz4kAAAAAEsWEgAAAAAAADomNwAAAAAAMhJAAAAAMgAAAAAA'
           'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
   Tone(
       id: 'purple-rain-solo',
@@ -88,7 +88,7 @@ final List<Tone> songTones = [
       guitar: const GuitarSetup(Pickup.bridge, 10, 7),
       bytes: base64Decode(
           'AAAEBwABQQICBQAAAAAAAAAAAAAyMDQAAAAAOkguQDgwAAAAAAAAAAAAAAAA'
-          'AAAAACM3AAAAIDwkAAAAAFogHAAAAAAAAD4kMgAAAAAAMgBkAAAAMgAAAAAA'
+          'AAAAACM3AAAAIDwkAAAAADAgHAAAAAAAAD4kMgAAAAAAMhowAAAAMgAAAAAA'
           'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
   Tone(
       id: 'choo-lo-clean',
@@ -98,7 +98,7 @@ final List<Tone> songTones = [
       guitar: const GuitarSetup(Pickup.neckMiddle, 8, 8),
       bytes: base64Decode(
           'AABOAgBBQQEEAgAAAAAAAAAAAAAjMgAAAAAAMEouPjwAAAAAAAAAAAAAAAAA'
-          'AAAAACgyAAAAIDwkAAAAAGQiHgAAAAAAAC0iAAAAAAAAMgBkAAAAMgAAAAAA'
+          'AAAAACgyAAAAIDwkAAAAAGQiHgAAAAAAAC0iAAAAAAAAMhJAAAAAMgAAAAAA'
           'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
   Tone(
       id: 'choo-lo-lead',
@@ -108,7 +108,7 @@ final List<Tone> songTones = [
       guitar: const GuitarSetup(Pickup.bridge, 10, 8),
       bytes: base64Decode(
           'AAAFDAABQQQCCQAAAAAAAAAAAABMQDoAAAAASDwyUCgqAAAAAAAAAAAAAAAA'
-          'AAAAAC0jAAAAIDwkAAAAAGQeIAAAAAAAACgQMgAAAAAAMgBkAAAAMgAAAAAA'
+          'AAAAAC0jAAAAIDwkAAAAAGQeIAAAAAAAACgQMgAAAAAAMhowAAAAMgAAAAAA'
           'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
   Tone(
       id: 'slow-dancing',
@@ -118,6 +118,6 @@ final List<Tone> songTones = [
       guitar: const GuitarSetup(Pickup.neck, 7, 6),
       bytes: base64Decode(
           'AABOAQBBAwECAQAAAAAAAAAAAAAjMgAAAAAAMEI2NzAAAAAAAAAAAAAAAAAA'
-          'AAAAACgyAAAAPjwcAAAAAFokHgAAAAAAAFA6KgAAAAAAMgBkAAAAMgAAAAAA'
+          'AAAAACgyAAAAPjwcAAAAAFokHgAAAAAAAFA6KgAAAAAAMhJAAAAAMgAAAAAA'
           'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
 ];

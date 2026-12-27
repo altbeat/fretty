@@ -364,6 +364,31 @@ void main() {
       }
     });
 
+    test('one code with many songs', () {
+      final code = File('test/pack.txt').readAsStringSync();
+      expect(ToneCode.isPack(code), true);
+      final pack = ToneCode.parsePack(code);
+      expect(pack.name, 'Hindi and English songs');
+      expect(pack.tones.length, 16);
+      expect(pack.tones.first.title, 'Comfortably Numb');
+      expect(pack.tones.first.guitar.pickup, Pickup.bridge);
+      expect(pack.tones.last.title, 'Socha Hai');
+      for (final t in pack.tones) {
+        expect(t.bytes.every((b) => b >= 0 && b <= 100), true, reason: t.title);
+        expect(t.bytes[masterIndex], 50, reason: t.title);
+      }
+      final store = ToneStore(null);
+      final before = store.songs.length;
+      expect(store.has(pack.tones[3]), false);
+      store.addSongs(pack.tones);
+      expect(store.songs.length, before + 16);
+      expect(store.songs.map((s) => s.id).toSet().length, before + 16);
+      expect(store.songs.first.title, 'Comfortably Numb');
+      expect(store.has(pack.tones[3]), true);
+      expect(() => ToneCode.parsePack('${ToneCode.packPrefix}eNpj'),
+          throwsA(isA<ToneCodeError>()));
+    });
+
     test('are still there after a restart', () async {
       final dir = Directory.systemTemp.createTempSync();
       final file = File('${dir.path}/tones.json');
@@ -639,6 +664,24 @@ void main() {
       await t.tap(find.text('Save'));
       await settle(t);
       expect(store.songs.first.title, 'Comfortably Numb');
+
+      final many = File('test/pack.txt').readAsStringSync();
+      final had = store.songs.length;
+      final there = t.element(find.byType(HomePage));
+      pickAndSave(there, amp, many);
+      await settle(t);
+      await shot(t, '14_pack');
+      await t.tap(find.text('Sweet Child O Mine'));
+      await settle(t);
+      await t.tap(find.text('Add 15'));
+      await settle(t);
+      expect(store.songs.length, had + 15);
+      await shot(t, '15_pack_added');
+      pickAndSave(there, amp, many);
+      await settle(t);
+      expect(find.text('Add 1'), findsOneWidget);
+      await t.tapAt(const Offset(180, 10));
+      await settle(t);
       await close(t);
     });
 
