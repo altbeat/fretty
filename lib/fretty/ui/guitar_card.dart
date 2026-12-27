@@ -90,7 +90,7 @@ class _Knob extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Knob o) => o.value != value;
+  bool shouldRepaint(_Knob oldDelegate) => oldDelegate.value != value;
 }
 
 /// The five-way switch: neck to the left, bridge to the right.
@@ -152,7 +152,7 @@ class _Switch extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Switch o) => o.at != at;
+  bool shouldRepaint(_Switch oldDelegate) => oldDelegate.at != at;
 }
 
 /// Natural satin wood, quiet enough to read on.
@@ -192,5 +192,5 @@ class Wood extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(Wood o) => false;
+  bool shouldRepaint(Wood oldDelegate) => false;
 }

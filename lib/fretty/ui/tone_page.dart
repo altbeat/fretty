@@ -96,8 +96,7 @@ class AmpView extends StatelessWidget {
                     'Pick a preset or a tone to end it.'
                 : amp.connected
                     ? 'Pick a preset or a tone.'
-                    : 'Switch the amp on, and its preset shows here '
-                        'with all its knobs.',
+                    : describe(amp).more,
             textAlign: TextAlign.center,
             style: Look.note),
       );

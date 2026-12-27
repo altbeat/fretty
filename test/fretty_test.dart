@@ -45,6 +45,7 @@ void expectSound(List<int> live, List<int> bytes) {
   ranges.forEach((head, params) {
     if (bytes[head] & 0x40 != 0) return;
     for (final p in params) {
+      if (p == 30 && bytes[3] & 0x3f == 9) continue; // an AC30 has no middle
       expect(live[p], closeTo(bytes[p], 1), reason: 'setting $p');
     }
   });
@@ -116,6 +117,7 @@ void main() {
         await wait(250);
         expectSound(fake.live, t.bytes);
         expect(amp.isTweaked, false, reason: t.fullName);
+        expect(amp.isChanged, false, reason: t.fullName);
       }
     });
 
@@ -559,7 +561,7 @@ void main() {
       final amps = [for (final t in all) if (t.forAmp) t.title];
       final songs = [for (final t in all) if (!t.forAmp) t.title];
       expect(amps.last, 'Vox AC30');
-      expect(amps.first, 'Blues');
+      expect(amps.first, 'Bass');
       expect(songs.first, 'Aadat');
       expect(songs.last, 'zinda');
       expect(store.songs.first.matches('heavy ZIN'), true);
@@ -664,6 +666,10 @@ void main() {
     Future<void> shot(WidgetTester t, String name) => expectLater(
         find.byType(MaterialApp), matchesGoldenFile('shots/$name.png'));
 
+    /// Closes the sheet on top.
+    Future<void> close(WidgetTester t) async =>
+        t.state<NavigatorState>(find.byType(Navigator).last).pop();
+
     Future<void> open(WidgetTester t, {bool on = true}) async {
       await t.runAsync(() => begin(on: on));
       addTearDown(end);
@@ -759,14 +765,14 @@ void main() {
         await t.tap(find.text('Put on amp'));
         await settle(t);
         await shot(t, '${name}7_put_on_amp');
-        await t.tapAt(const Offset(180, 10));
+        await close(t);
         await settle(t);
 
         await t.ensureVisible(find.byType(GuitarStrip));
         await t.tap(find.byType(GuitarStrip));
         await settle(t);
         await shot(t, '${name}8_guitar');
-        await t.tapAt(const Offset(180, 10));
+        await close(t);
         await settle(t);
 
         // one song, three versions, one tap apart
@@ -796,10 +802,10 @@ void main() {
         await t.tap(find.text('Stop'));
         await settle(t);
         expect(phone.calls, contains('tickStop'));
-        await t.tapAt(const Offset(180, 10));
+        await close(t);
         await settle(t);
 
-        await t.tap(find.text('Mighty Lite connected'));
+        await t.tap(find.text('Amp connected'));
         await settle(t);
         await shot(t, '${name}9_amp');
         await close(t);
@@ -973,7 +979,7 @@ void main() {
         await t.tap(find.text('8'));
         await settle(t);
         await shot(t, '${name}46_loop_metronome');
-        await t.tapAt(const Offset(180, 10));
+        await close(t);
         await settle(t);
         await t.tap(find.text('Bass'));
         await settle(t);
@@ -982,7 +988,7 @@ void main() {
         await t.tap(find.byTooltip('Looper settings'));
         await settle(t);
         await shot(t, '${name}47_loop_settings');
-        await t.tapAt(const Offset(180, 10));
+        await close(t);
         await settle(t);
 
         await t.tap(big);
@@ -1076,7 +1082,7 @@ void main() {
       await settle(t);
       await shot(t, '40_ours_on_amp');
       expect(find.text('Bring back originals'), findsNothing);
-      await t.tap(find.text('Mighty Lite connected'));
+      await t.tap(find.text('Amp connected'));
       await settle(t);
       await t.ensureVisible(find.text('Bring back the originals'));
       await t.tap(find.text('Bring back the originals'));
@@ -1101,7 +1107,7 @@ void main() {
       await t.tap(find.text('Add from QR'));
       await settle(t);
       await shot(t, '12_add');
-      await t.tapAt(const Offset(180, 10));
+      await close(t);
       await settle(t);
 
       final context = t.element(find.text('Add from QR'));
@@ -1132,7 +1138,7 @@ void main() {
       pickAndSave(there, amp, many);
       await settle(t);
       expect(find.text('Add 1'), findsOneWidget);
-      await t.tapAt(const Offset(180, 10));
+      await close(t);
       await settle(t);
       await close(t);
     });

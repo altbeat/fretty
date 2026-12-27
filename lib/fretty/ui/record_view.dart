@@ -81,12 +81,6 @@ class _RecordViewState extends State<RecordView> {
               ),
             for (final r in rec.recordings)
               _RecordingRow(key: ValueKey(r.id), rec: rec, r: r),
-            if (rec.details.isNotEmpty || rec.last.isNotEmpty) ...[
-              const SizedBox(height: 14),
-              Text([rec.last, rec.details].where((s) => s.isNotEmpty).join('\n'),
-                  style: const TextStyle(
-                      fontSize: 13, height: 1.35, color: Look.soft)),
-            ],
           ],
         ),
       );

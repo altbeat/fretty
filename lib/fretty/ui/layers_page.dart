@@ -94,7 +94,8 @@ class ShapePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(ShapePainter o) => o.layers != layers || o.at != at;
+  bool shouldRepaint(ShapePainter oldDelegate) =>
+      oldDelegate.layers != layers || oldDelegate.at != at;
 }
 
 /// Every layer with its own picture, volume and sound, and one chart of where
@@ -375,6 +376,5 @@ class CurvePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(CurvePainter o) =>
-      o.layers != layers || o.curves != curves || true;
+  bool shouldRepaint(CurvePainter oldDelegate) => true;
 }

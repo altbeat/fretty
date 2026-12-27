@@ -3,57 +3,74 @@ import 'package:flutter/material.dart';
 import '../amp.dart';
 import 'look.dart';
 
-/// The connection in words, and what to do when there is none.
-({String text, Color dot, String? action}) describe(Amp amp) =>
+/// The connection in a word or two, the same in a sentence, and what to do
+/// when there is none.
+({String text, String more, Color dot, String? action}) describe(Amp amp) =>
     switch (amp.status) {
       AmpStatus.connected => (
-          text: 'Mighty Lite connected',
+          text: 'Amp connected',
+          more: 'Mighty Lite connected',
           dot: Look.green,
           action: null
         ),
-      AmpStatus.starting => (text: 'Starting', dot: Look.idle, action: null),
+      AmpStatus.starting => (
+          text: 'Starting',
+          more: 'One moment.',
+          dot: Look.idle,
+          action: null
+        ),
       AmpStatus.searching => (
-          text: 'Looking for the amp',
+          text: 'Looking for it',
+          more: 'Looking for the amp. Is it switched on?',
           dot: Look.idle,
           action: null
         ),
       AmpStatus.connecting => (
           text: 'Connecting',
+          more: 'Connecting to the amp.',
           dot: Look.idle,
           action: null
         ),
       AmpStatus.notFound => (
-          text: 'Amp not found. Is it on?',
+          text: 'Not found',
+          more: 'Switch the amp on, then search again.',
           dot: Look.accent,
           action: 'Search'
         ),
       AmpStatus.bluetoothOff => (
-          text: 'Bluetooth is off on the phone',
+          text: 'Bluetooth is off',
+          more: 'Turn on Bluetooth on the phone.',
           dot: Look.accent,
           action: null
         ),
       AmpStatus.noPermission => (
-          text: 'Bluetooth not allowed',
+          text: 'Not allowed',
+          more: 'Fretty needs Bluetooth to reach the amp.',
           dot: Look.accent,
           action: 'Allow'
         ),
       AmpStatus.locationOff => (
-          text: 'Turn on location to find the amp',
+          text: 'Location is off',
+          more: 'Turn on location on the phone, so it can find the amp.',
           dot: Look.accent,
           action: 'Search'
         ),
       AmpStatus.noBluetooth => (
-          text: 'This phone has no Bluetooth',
+          text: 'No Bluetooth',
+          more: 'This phone has no Bluetooth.',
           dot: Look.accent,
           action: null
         ),
       AmpStatus.otherAmp => (
-          text: 'That is a different NUX amp',
+          text: 'Another amp',
+          more: 'This is a different NUX amp. Fretty knows the Mighty Lite '
+              'BT MKII.',
           dot: Look.accent,
           action: null
         ),
       AmpStatus.resting => (
           text: 'Not connected',
+          more: 'Connect to see the amp’s presets here.',
           dot: Look.idle,
           action: 'Connect'
         ),
@@ -161,7 +178,7 @@ class _AmpSheetState extends State<AmpSheet> {
               children: [
                 const Text('Amp', style: Look.title),
                 const SizedBox(height: 4),
-                Text(d.text, style: Look.note),
+                Text(d.more, style: Look.note),
                 const SizedBox(height: 16),
                 _switch(
                     'Phone in charge',
@@ -199,14 +216,14 @@ class _AmpSheetState extends State<AmpSheet> {
                           ? 'Saving ${_done! + 1 > 7 ? 7 : _done! + 1} of 7'
                           : _sure
                               ? 'Yes, replace all seven'
-                              : 'Put the quick tones on it',
+                              : 'Put Fretty’s first seven on it',
                       fill: _sure ? Fill.orange : Fill.grey,
                       onTap: amp.busy ? null : _fill),
                   if (_result != null || _sure) ...[
                     const SizedBox(height: 10),
                     Text(
                         _sure
-                            ? 'This replaces the seven presets listed above.'
+                            ? 'Clean to Metal replace the seven presets above.'
                             : _result!,
                         style: Look.note),
                   ],
