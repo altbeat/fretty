@@ -102,6 +102,9 @@ class _RecordViewState extends State<RecordView> {
           null
         ),
     };
+    if (rec.armed && amp.connected && rec.musicOnAmp) {
+      return const _Check(ok: true, text: 'Guitar and phone music both record');
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -114,11 +117,13 @@ class _RecordViewState extends State<RecordView> {
             action: amp.connected ? null : 'Connect',
             onTap: amp.search),
         _Check(
-            ok: rec.music != null,
-            text: rec.music != null
-                ? 'Phone music plays through ${rec.music}'
-                : 'For music, choose the amp in Bluetooth settings',
-            action: rec.music != null ? null : 'Open',
+            ok: rec.musicOnAmp,
+            text: rec.musicOnAmp
+                ? 'Phone music plays through the amp'
+                : rec.music != null
+                    ? 'Phone music goes to ${rec.music}, not the amp'
+                    : 'For music, choose the amp in Bluetooth settings',
+            action: rec.musicOnAmp ? null : 'Open',
             onTap: rec.openBluetoothSettings),
       ],
     );
@@ -158,6 +163,7 @@ class _RecordViewState extends State<RecordView> {
               ),
               const SizedBox(height: 6),
               _RecordButton(
+                  key: const ValueKey('record-button'),
                   on: on,
                   enabled: rec.armed,
                   onTap: on ? rec.stop : rec.record),
@@ -168,6 +174,7 @@ class _RecordViewState extends State<RecordView> {
                       : rec.armed
                           ? 'Record here or from the notification shade'
                           : '',
+                  textAlign: TextAlign.center,
                   style: Look.note),
             ],
           );
@@ -205,7 +212,8 @@ class _Check extends StatelessWidget {
 
 class _RecordButton extends StatelessWidget {
   const _RecordButton(
-      {required this.on, required this.enabled, required this.onTap});
+      {super.key,
+      required this.on, required this.enabled, required this.onTap});
   final bool on;
   final bool enabled;
   final VoidCallback onTap;

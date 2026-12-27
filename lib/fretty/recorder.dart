@@ -29,6 +29,9 @@ class Recorder extends ChangeNotifier {
 
   /// The Bluetooth speaker that music goes to, when there is one.
   String? music;
+  bool get musicOnAmp =>
+      music != null &&
+      RegExp('nux|mighty|nga', caseSensitive: false).hasMatch(music!);
   bool canShare = true;
   String? playing;
   List<Recording> recordings = const [];

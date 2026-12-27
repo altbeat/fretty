@@ -513,6 +513,9 @@ void main() {
         expect(phone.calls, contains('arm'));
         await shot(t, '${name}20_record_nothing');
 
+        await phone.tell({'state': 'READY', 'music': 'WH-1000XM4'});
+        await settle(t);
+        expect(find.textContaining('not the amp'), findsOneWidget);
         await phone.tell({'state': 'READY', 'music': 'MIGHTY LITE BT'});
         await settle(t);
         // tone and Bluetooth music together
@@ -522,8 +525,8 @@ void main() {
         await settle(t);
         await shot(t, '${name}21_record_ready');
 
-        await t.ensureVisible(find.bySemanticsLabel('Record').first);
-        await t.tap(find.bySemanticsLabel('Record').first);
+        await t.ensureVisible(find.byKey(const ValueKey('record-button')));
+        await t.tap(find.byKey(const ValueKey('record-button')));
         await phone.tell({'state': 'RECORDING', 'music': 'MIGHTY LITE BT'});
         await phone.play(.9, 60);
         await settle(t);
