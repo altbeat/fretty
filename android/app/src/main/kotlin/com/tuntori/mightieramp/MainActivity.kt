@@ -54,6 +54,8 @@ class MainActivity: FlutterActivity() {
         "details" to Recorder.details,
         "sound" to Recorder.soundGoesTo(),
         "last" to Recorder.last,
+        "developer" to (android.provider.Settings.Global.getInt(contentResolver,
+            android.provider.Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) != 0),
         "saved" to Recorder.saved,
         "playing" to Recordings.playing,
         "canShare" to (android.os.Build.VERSION.SDK_INT >= 29))
@@ -82,6 +84,13 @@ class MainActivity: FlutterActivity() {
                 "bluetoothSettings" ->
                     startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
                 "toBack" -> moveTaskToBack(true)
+                "developerSettings" -> openFirst(
+                    android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
+                    android.provider.Settings.ACTION_SETTINGS)
+                "aboutPhone" -> openFirst(
+                    android.provider.Settings.ACTION_DEVICE_INFO_SETTINGS,
+                    android.provider.Settings.ACTION_SETTINGS)
+                "chooseOutput" -> chooseOutput()
                 "list" -> {
                     Recordings.list(applicationContext) { result.success(it) }
                     return@setMethodCallHandler
@@ -93,6 +102,27 @@ class MainActivity: FlutterActivity() {
             }
             result.success(recorderState())
         }
+    }
+
+    private fun openFirst(vararg actions: String) {
+        for (a in actions) {
+            try {
+                startActivity(Intent(a))
+                return
+            } catch (e: Exception) {
+                // this phone names the page differently, try the next
+            }
+        }
+    }
+
+    /** Android's own list of speakers, or the Bluetooth page on older phones. */
+    private fun chooseOutput() {
+        val shown = android.os.Build.VERSION.SDK_INT >= 34 && try {
+            android.media.MediaRouter2.getInstance(this).showSystemOutputSwitcher()
+        } catch (e: Exception) {
+            false
+        }
+        if (!shown) openFirst(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {

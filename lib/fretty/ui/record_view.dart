@@ -129,11 +129,10 @@ class _RecordViewState extends State<RecordView> {
                 : rec.music != null
                     ? 'Phone music goes to ${rec.music}, not the amp'
                     : rec.soundLost
-                        ? 'Music is silent while the cable is in. Tap the amp '
-                            'in Bluetooth settings to bring it back'
-                        : 'For music, tap the amp in Bluetooth settings',
-            action: rec.musicOnAmp ? null : 'Open',
-            onTap: rec.openBluetoothSettings),
+                        ? 'The cable took the phone’s sound, so music is silent'
+                        : 'Phone music is not going to the amp',
+            action: rec.musicOnAmp ? null : 'Fix',
+            onTap: () => showSheet(context, (_) => MusicFix(rec: rec))),
       ],
     );
   }
@@ -370,4 +369,75 @@ class _RecordingRow extends StatelessWidget {
     );
     if (yes == true) await rec.delete(r);
   }
+}
+
+/// Android moves the phone's sound to whatever was plugged in last. This
+/// explains the switch that stops it, and offers a quick way for now.
+class MusicFix extends StatelessWidget {
+  const MusicFix({super.key, required this.rec});
+  final Recorder rec;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: rec,
+        builder: (context, _) => SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(Look.side, 22, Look.side, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Keep music on the amp', style: Look.title),
+              const SizedBox(height: 6),
+              const Text(
+                  'When the USB cable goes in, Android moves all sound from '
+                  'Bluetooth to the cable. One switch stops that for good.',
+                  style: Look.note),
+              const SizedBox(height: 14),
+              if (!rec.developer) ...[
+                const _Step('1', 'Open About phone and tap Build number seven '
+                    'times. It may be under Software information.'),
+                const _Step('2', 'Come back here and open Developer options.'),
+              ] else ...[
+                const _Step('1', 'Open Developer options and turn on '
+                    '“Disable USB audio routing”.'),
+                const _Step('2', 'Unplug the amp’s USB cable and plug it '
+                    'back in.'),
+              ],
+              const SizedBox(height: 12),
+              Block(rec.developer ? 'Open Developer options' : 'Open About phone',
+                  fill: Fill.black,
+                  onTap: rec.developer
+                      ? rec.openDeveloperSettings
+                      : rec.openAboutPhone),
+              const SizedBox(height: 8),
+              Block('Only for now: choose the amp', onTap: rec.chooseOutput),
+              const SizedBox(height: 12),
+              const Text(
+                  'While the switch is on, USB-C headphones stay silent. '
+                  'Bluetooth and the phone’s speaker work as usual.',
+                  style: Look.note),
+            ],
+          ),
+        ),
+      );
+}
+
+class _Step extends StatelessWidget {
+  const _Step(this.number, this.text);
+  final String number;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(
+              width: 24,
+              child: Text(number,
+                  style: Look.body.copyWith(color: Look.accent))),
+          Expanded(
+              child: Text(text,
+                  style: Look.body.copyWith(fontWeight: FontWeight.w500))),
+        ]),
+      );
 }

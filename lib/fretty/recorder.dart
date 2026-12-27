@@ -33,6 +33,9 @@ class Recorder extends ChangeNotifier {
   /// Android sends the phone's sound to the USB port, where nobody hears it.
   bool soundLost = false;
 
+  /// Developer options are unlocked on this phone.
+  bool developer = false;
+
   /// How the latest recording measured.
   String last = '';
   bool get musicOnAmp =>
@@ -78,6 +81,7 @@ class Recorder extends ChangeNotifier {
     music = sound.startsWith('bluetooth:') ? sound.substring(10) : null;
     soundLost = armed && sound == 'usb';
     last = m['last'] as String? ?? '';
+    developer = m['developer'] as bool? ?? false;
     canShare = m['canShare'] as bool? ?? true;
     playing = m['playing'] as String?;
     if (!armed) meter.value = Meter.empty;
@@ -125,6 +129,9 @@ class Recorder extends ChangeNotifier {
   Future<void> stopPlaying() => _do('stopPlaying');
   Future<void> share(Recording r) => _do('share', r.id);
   Future<void> openBluetoothSettings() => _do('bluetoothSettings');
+  Future<void> openDeveloperSettings() => _do('developerSettings');
+  Future<void> openAboutPhone() => _do('aboutPhone');
+  Future<void> chooseOutput() => _do('chooseOutput');
   Future<void> toBack() => _do('toBack');
 
   Future<void> delete(Recording r) async {

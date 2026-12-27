@@ -515,8 +515,19 @@ void main() {
 
         await phone.tell({'state': 'READY', 'sound': 'usb'});
         await settle(t);
-        expect(find.textContaining('silent while the cable'), findsOneWidget);
+        expect(find.textContaining('took the phone’s sound'), findsOneWidget);
         await shot(t, '${name}19_record_sound_lost');
+        await t.tap(find.text('Fix'));
+        await settle(t);
+        await shot(t, '${name}25_fix_locked');
+        await phone.tell({'state': 'READY', 'sound': 'usb', 'developer': true});
+        await settle(t);
+        await shot(t, '${name}26_fix');
+        await t.tap(find.text('Open Developer options'));
+        await settle(t);
+        expect(phone.calls, contains('developerSettings'));
+        await t.tapAt(const Offset(180, 10));
+        await settle(t);
         await phone.tell({'state': 'READY', 'sound': 'bluetooth:WH-1000XM4'});
         await settle(t);
         expect(find.textContaining('not the amp'), findsOneWidget);
