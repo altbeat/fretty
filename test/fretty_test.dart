@@ -249,7 +249,7 @@ void main() {
       expect(amp.isTweaked, false);
       // this one is a Twin Reverb, which the app itself never sends
       expect(fake.live[3], 5);
-      expect(amp.tone!.part, 'Twin Rvb');
+      expect(amp.tone!.part, 'Twin Reverb');
       amp.turn(Knob.gain, 60);
       await wait(100);
       expect(await amp.putOnAmp(1), SaveResult.onlyThere);
