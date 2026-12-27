@@ -35,13 +35,15 @@ jobs:
 
       - name: Test and build the USB sound reader
         run: |
-          gcc -g -O1 -Wall -fsanitize=address,undefined native/test_usb.c -o /tmp/test_usb -lpthread
+          gcc -g -O1 -Wall -fsanitize=address,undefined native/test_usb.c -o /tmp/test_usb -lpthread -lm
           /tmp/test_usb
+          gcc -g -O1 -Wall -Wno-misleading-indentation -fsanitize=address,undefined native/test_music.c -o /tmp/test_music -lpthread -lm
+          /tmp/test_music
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
           "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang" \
             -shared -fPIC -O2 -Wall -Wl,-z,max-page-size=16384 -Wl,--no-undefined \
-            native/fretty_usb.c -o android/app/src/main/jniLibs/arm64-v8a/libfrettyusb.so
+            native/fretty_usb.c -o android/app/src/main/jniLibs/arm64-v8a/libfrettyusb.so -lm
 
       - name: Test the recording code on a plucked string
         run: |

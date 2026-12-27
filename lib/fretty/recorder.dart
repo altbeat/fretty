@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+enum MusicState { off, asking, checking, on, failed }
+
 enum RecorderState { off, noAmp, asking, denied, ready, recording, failed }
 
 class Recording {
@@ -27,20 +29,15 @@ class Recorder extends ChangeNotifier {
   String problem = '';
   String details = '';
 
-  /// The Bluetooth speaker that music goes to, when there is one.
-  String? music;
-
-  /// Android sends the phone's sound to the USB port, where nobody hears it.
-  bool soundLost = false;
-
-  /// Developer options are unlocked on this phone.
-  bool developer = false;
+  /// Music from other apps, on its way to the amp through the cable.
+  MusicState music = MusicState.off;
+  String musicProblem = '';
+  bool musicHeard = false;
+  bool musicPossible = true;
+  bool get musicOn => music == MusicState.on || music == MusicState.checking;
 
   /// How the latest recording measured.
   String last = '';
-  bool get musicOnAmp =>
-      music != null &&
-      RegExp('nux|mighty|nga', caseSensitive: false).hasMatch(music!);
   bool canShare = true;
   String? playing;
   List<Recording> recordings = const [];
@@ -77,11 +74,17 @@ class Recorder extends ChangeNotifier {
     };
     problem = m['problem'] as String? ?? '';
     details = m['details'] as String? ?? '';
-    final sound = m['sound'] as String? ?? 'phone';
-    music = sound.startsWith('bluetooth:') ? sound.substring(10) : null;
-    soundLost = armed && sound == 'usb';
+    music = switch (m['music']) {
+      'ASKING' => MusicState.asking,
+      'CHECKING' => MusicState.checking,
+      'ON' => MusicState.on,
+      'FAILED' => MusicState.failed,
+      _ => MusicState.off,
+    };
+    musicProblem = m['musicProblem'] as String? ?? '';
+    musicHeard = m['musicHeard'] as bool? ?? false;
+    musicPossible = m['musicPossible'] as bool? ?? true;
     last = m['last'] as String? ?? '';
-    developer = m['developer'] as bool? ?? false;
     canShare = m['canShare'] as bool? ?? true;
     playing = m['playing'] as String?;
     if (!armed) meter.value = Meter.empty;
@@ -128,32 +131,33 @@ class Recorder extends ChangeNotifier {
   Future<void> play(Recording r) => _do('play', r.id);
   Future<void> stopPlaying() => _do('stopPlaying');
   Future<void> share(Recording r) => _do('share', r.id);
-  Future<void> openBluetoothSettings() => _do('bluetoothSettings');
-  Future<void> openDeveloperSettings() => _do('developerSettings');
-  Future<void> openAboutPhone() => _do('aboutPhone');
-  Future<void> chooseOutput() => _do('chooseOutput');
   Future<void> toBack() => _do('toBack');
 
-  /// Plays the test chord over Bluetooth. Returns what is in the way, if
-  /// anything.
-  Future<String> toneOn() async {
+  /// Whether Android's recording permission, which music needs, is there.
+  Future<bool> musicAllowed() async {
     try {
-      return await _channel.invokeMethod<String>('tone') ?? '';
-    } on PlatformException catch (e) {
-      return e.message ?? 'The test sound could not be played.';
+      return await Permission.microphone.isGranted;
+    } catch (_) {
+      return true;
     }
   }
 
-  Future<void> toneOff() => _do('toneOff');
-
-  /// How strongly the chord comes back over USB, in dB. Null when not heard.
-  Future<double?> listen(int ms) async {
+  /// Asks for the permission and then for the music itself.
+  Future<void> addMusic(double gain) async {
     try {
-      return (await _channel.invokeMethod<num>('listen', ms))?.toDouble();
-    } on PlatformException {
-      return null;
-    }
+      final p = await Permission.microphone.request();
+      if (p.isPermanentlyDenied) {
+        await openAppSettings();
+        return;
+      }
+      if (!p.isGranted) return;
+    } catch (_) {}
+    await setMusicGain(gain);
+    await _do('musicOn');
   }
+
+  Future<void> removeMusic() => _do('musicOff');
+  Future<void> setMusicGain(double gain) => _do('musicGain', gain);
 
   Future<void> delete(Recording r) async {
     await _do('delete', r.id);

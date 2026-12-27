@@ -5,6 +5,7 @@
 // USB port directly stays outside of that, and there is no path from here to
 // the phone's microphone.
 #include <errno.h>
+#include <math.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -73,8 +74,9 @@ static int score(const usb_format *f) {
   return s;
 }
 
-// Picks the best recording format in the raw descriptors. Returns 1 if found.
-int fretty_find_format(const uint8_t *d, int len, usb_format *best) {
+// Picks the best format in the raw descriptors, for sound from the device or,
+// with [out], to it. Returns 1 if found.
+static int find_format(const uint8_t *d, int len, usb_format *best, int out) {
   usb_format f;
   int found = 0, streaming = 0, control = -1, link = 0, pcm = 0, configs = 0;
   memset(&f, 0, sizeof f);
@@ -125,8 +127,8 @@ int fretty_find_format(const uint8_t *d, int len, usb_format *best) {
         }
       }
     } else if (streaming && p[1] == 5 && n >= 7) {
-      // sound towards the phone: isochronous, in, and not a feedback pipe
-      if ((p[2] & 0x80) && (p[3] & 3) == 1 && ((p[3] >> 4) & 3) != 1 && pcm &&
+      // sound: isochronous, the right way round, and not a feedback pipe
+      if (((p[2] & 0x80) == 0) == out && (p[3] & 3) == 1 && ((p[3] >> 4) & 3) != 1 && pcm &&
           f.channels > 0 && f.sampleBytes >= 2 && f.sampleBytes <= 4 &&
           (f.uac == 1 || f.uac == 2)) {
         int mps = le(p + 4, 2);
@@ -150,6 +152,105 @@ int fretty_find_format(const uint8_t *d, int len, usb_format *best) {
   return found;
 }
 
+int fretty_find_format(const uint8_t *d, int len, usb_format *best) {
+  return find_format(d, len, best, 0);
+}
+
+int fretty_find_playback(const uint8_t *d, int len, usb_format *best) {
+  return find_format(d, len, best, 1);
+}
+
+// ----------------------------------------------------------------------- music
+
+// Music for the amp. It is made on the phone's clock and played on the amp's,
+// so it is stretched by a few millionths to keep the store evenly filled.
+#define OUT_URBS 12
+#define OUT_MAX_PACKETS 64
+#define TAPS 16
+#define PHASES 128
+#define STORE 48000  // frames, a power of two is not needed
+#define TARGET 2880  // 60 ms at 48 kHz
+
+typedef struct {
+  float *store;  // interleaved stereo
+  uint64_t in;   // frames written, under lock
+  double at;     // frames played, under lock
+  int primed;
+  float fade;
+  float sinc[PHASES + 1][TAPS];
+  // the pipe
+  atomic_int want, running;
+  int endpoint, packetSize, channels, sampleBytes, interval, inInterval, rate;
+  int packets, inflight;
+  double perPacket, owed;
+  double outFrames;
+  double inFrames, offset;
+  int offsetKnown;
+  struct usbdevfs_urb *urb[OUT_URBS];
+  char queued[OUT_URBS];
+  atomic_llong gaps;
+} music;
+
+static void music_init(music *m) {
+  m->store = calloc(STORE * 2, sizeof(float));
+  for (int p = 0; p <= PHASES; p++) {
+    double sum = 0, h[TAPS];
+    for (int k = 0; k < TAPS; k++) {
+      double x = k - (TAPS / 2 - 1) - (double)p / PHASES;
+      double c = .94, w = x / (TAPS / 2);
+      double s = fabs(x) < 1e-9 ? c : sin(M_PI * c * x) / (M_PI * x);
+      double win = fabs(w) >= 1 ? 0 : .42 + .5 * cos(M_PI * w) + .08 * cos(2 * M_PI * w);
+      h[k] = s * win;
+      sum += h[k];
+    }
+    for (int k = 0; k < TAPS; k++) m->sinc[p][k] = (float)(h[k] / sum);
+  }
+}
+
+// the next stereo frame, or silence when the store has run dry
+static void music_next(music *m, float *l, float *r) {
+  double fill = (double)m->in - m->at;
+  *l = *r = 0;
+  if (!m->primed) {
+    if (fill < TARGET) return;
+    m->primed = 1;
+    m->fade = 0;
+  }
+  if (fill > STORE / 2) m->at = (double)m->in - TARGET;  // a pile-up, catch up
+  if (fill < TAPS + 2) {
+    m->primed = 0;
+    m->gaps++;
+    return;
+  }
+  uint64_t base = (uint64_t)m->at;
+  double frac = (m->at - (double)base) * PHASES;
+  int phase = (int)frac;
+  float part = (float)(frac - phase), a = 0, b = 0;
+  const float *h0 = m->sinc[phase], *h1 = m->sinc[phase + 1];
+  for (int k = 0; k < TAPS; k++) {
+    size_t i = (size_t)((base + k) % STORE) * 2;
+    float h = h0[k] + (h1[k] - h0[k]) * part;
+    a += m->store[i] * h;
+    b += m->store[i + 1] * h;
+  }
+  if (m->fade < 1) {
+    a *= m->fade;
+    b *= m->fade;
+    m->fade += 1 / 480.f;
+  }
+  *l = a;
+  *r = b;
+  double pull = (fill - TARGET) * 2e-7;
+  m->at += 1 + (pull > .001 ? .001 : pull < -.001 ? -.001 : pull);
+}
+
+static void put_sample(uint8_t *to, int bytes, float v) {
+  if (v > .99999f) v = .99999f;
+  if (v < -1) v = -1;
+  int32_t x = (int32_t)(v * 2147483647.0f);
+  for (int b = 0; b < bytes; b++) to[b] = (uint8_t)(x >> (8 * (4 - bytes + b)));
+}
+
 // --------------------------------------------------------------------- capture
 
 typedef struct {
@@ -165,6 +266,7 @@ typedef struct {
   size_t cap;
   uint64_t in, out;  // under lock
   atomic_llong badPackets, dropped;
+  music m;
 } capture;
 
 static void put(capture *c, const uint8_t *data, int n) {
@@ -227,11 +329,92 @@ static void take(capture *c, struct usbdevfs_urb *u) {
   }
 }
 
+#define IS_MUSIC 1000
+
+static int submit_music(capture *c, int i) {
+  music *m = &c->m;
+  struct usbdevfs_urb *u = m->urb[i];
+  const int frame = m->channels * m->sampleBytes;
+  uint8_t *to = u->buffer;
+  // follow the amp's own clock, known from how fast its sound comes in
+  double off = m->offsetKnown ? m->inFrames - m->outFrames - m->offset : 0;
+  double pace = m->perPacket + off * 2e-5 * m->perPacket / 48;
+  double most = m->packetSize / frame;
+  pthread_mutex_lock(&c->lock);
+  for (int k = 0; k < m->packets; k++) {
+    m->owed += pace;
+    int n = (int)m->owed;
+    if (n > most) n = (int)most;
+    m->owed -= n;
+    if (m->owed > 2) m->owed = 0;
+    for (int f = 0; f < n; f++) {
+      float side[2];
+      music_next(m, &side[0], &side[1]);
+      for (int ch = 0; ch < m->channels; ch++, to += m->sampleBytes)
+        put_sample(to, m->sampleBytes, m->channels == 1 ? (side[0] + side[1]) / 2
+                                       : ch < 2         ? side[ch]
+                                                        : 0);
+    }
+    m->outFrames += n;
+    u->iso_frame_desc[k].length = n * frame;
+    u->iso_frame_desc[k].actual_length = 0;
+    u->iso_frame_desc[k].status = 0;
+  }
+  pthread_mutex_unlock(&c->lock);
+  u->type = USBDEVFS_URB_TYPE_ISO;
+  u->endpoint = m->endpoint;
+  u->status = 0;
+  u->flags = USBDEVFS_URB_ISO_ASAP;
+  u->buffer_length = (int)(to - (uint8_t *)u->buffer);
+  u->actual_length = 0;
+  u->start_frame = 0;
+  u->number_of_packets = m->packets;
+  u->error_count = 0;
+  u->usercontext = (void *)(intptr_t)(IS_MUSIC + i);
+  if (FR_IOCTL(c->fd, USBDEVFS_SUBMITURB, u) < 0) return -errno;
+  m->queued[i] = 1;
+  m->inflight++;
+  return 0;
+}
+
+static void begin_music(capture *c) {
+  music *m = &c->m;
+  double perIn = (double)c->lastGood / c->frame;
+  if (perIn < 1) return;  // the speed of the port shows once sound comes in
+  double inPerSecond = m->rate / perIn;
+  int slots = inPerSecond * (1 << (m->inInterval - 1)) < 2828 ? 1000 : 8000;
+  double outPerSecond = (double)slots / (1 << (m->interval - 1));
+  m->perPacket = m->rate / outPerSecond;
+  m->packets = (int)(outPerSecond / 250);
+  if (m->packets < 1) m->packets = 1;
+  if (m->packets > OUT_MAX_PACKETS) m->packets = OUT_MAX_PACKETS;
+  m->owed = m->outFrames = m->inFrames = 0;
+  m->offsetKnown = 0;
+  m->running = 1;
+  for (int i = 0; i < OUT_URBS; i++)
+    if (submit_music(c, i) < 0) break;
+  if (!m->inflight) {
+    m->running = 0;
+    m->want = 0;
+  }
+}
+
+static void end_music(capture *c) {
+  music *m = &c->m;
+  for (int i = 0; i < OUT_URBS; i++)
+    if (m->queued[i]) FR_IOCTL(c->fd, USBDEVFS_DISCARDURB, m->urb[i]);
+}
+
 // one finished block, or a negative error
 static int reap(capture *c) {
   struct usbdevfs_urb *u = NULL;
   if (FR_IOCTL(c->fd, USBDEVFS_REAPURBNDELAY, &u) < 0) return -errno;
   int i = (int)(intptr_t)u->usercontext;
+  if (i >= IS_MUSIC) {
+    c->m.queued[i - IS_MUSIC] = 0;
+    c->m.inflight--;
+    return i;
+  }
   c->queued[i] = 0;
   c->inflight--;
   return i;
@@ -248,13 +431,35 @@ static void *run(void *arg) {
     struct pollfd p = {.fd = c->fd, .events = POLLOUT};
     FR_POLL(&p, 1, 100);
     int r = -EAGAIN;
+    if (c->m.want && !c->m.running) begin_music(c);
     while (!c->stop && (r = reap(c)) >= 0) {
+      if (r >= IS_MUSIC) {
+        music *m = &c->m;
+        int status = m->urb[r - IS_MUSIC]->status;
+        if (status == -ENODEV || status == -ESHUTDOWN) {
+          c->dead = 1;
+          break;
+        }
+        if (m->want) submit_music(c, r - IS_MUSIC);
+        else end_music(c);
+        if (!m->inflight) m->running = 0;
+        continue;
+      }
       struct usbdevfs_urb *u = c->urb[r];
       if (u->status == -ENODEV || u->status == -ESHUTDOWN) {
         c->dead = 1;
         break;
       }
+      uint64_t before = c->in;
       take(c, u);
+      if (c->m.running) {
+        music *m = &c->m;
+        m->inFrames += (double)(c->in - before) / c->frame;
+        if (!m->offsetKnown && m->inFrames > m->rate / 2) {
+          m->offset = m->inFrames - m->outFrames;
+          m->offsetKnown = 1;
+        }
+      }
       int e = submit(c, r);
       if (e == 0) {
         fails = 0;
@@ -269,7 +474,8 @@ static void *run(void *arg) {
   }
   for (int i = 0; i < URBS; i++)
     if (c->queued[i]) FR_IOCTL(c->fd, USBDEVFS_DISCARDURB, c->urb[i]);
-  for (int tries = 0; c->inflight > 0 && tries < 50; tries++) {
+  end_music(c);
+  for (int tries = 0; c->inflight + c->m.inflight > 0 && tries < 50; tries++) {
     int r = reap(c);
     if (r == -ENODEV) break;
     if (r < 0) usleep(4000);
@@ -297,7 +503,8 @@ capture *fretty_start(int fd, int endpoint, int packetSize, int frame,
   pthread_condattr_init(&clock);
   pthread_condattr_setclock(&clock, CLOCK_MONOTONIC);
   pthread_cond_init(&c->more, &clock);
-  int ok = c->ring != NULL;
+  music_init(&c->m);
+  int ok = c->ring != NULL && c->m.store != NULL;
   for (int i = 0; i < URBS; i++) {
     c->urb[i] = calloc(1, sizeof(struct usbdevfs_urb) +
                               PACKETS * sizeof(struct usbdevfs_iso_packet_desc));
@@ -310,6 +517,7 @@ capture *fretty_start(int fd, int endpoint, int packetSize, int frame,
       free(c->urb[i]->buffer);
       free(c->urb[i]);
     }
+  free(c->m.store);
   free(c->ring);
   free(c);
   return NULL;
@@ -345,10 +553,67 @@ void fretty_stop(capture *c) {
     free(c->urb[i]->buffer);
     free(c->urb[i]);
   }
+  for (int i = 0; i < OUT_URBS; i++)
+    if (c->m.urb[i]) {
+      free(c->m.urb[i]->buffer);
+      free(c->m.urb[i]);
+    }
+  free(c->m.store);
   pthread_mutex_destroy(&c->lock);
   pthread_cond_destroy(&c->more);
   free(c->ring);
   free(c);
+}
+
+// Opens the way to the amp. The music itself comes with fretty_music_write.
+int fretty_music_start(capture *c, int endpoint, int packetSize, int channels,
+                       int sampleBytes, int interval, int inInterval, int rate) {
+  music *m = &c->m;
+  if (m->want || m->running) return 0;
+  if (channels < 1 || sampleBytes < 2 || sampleBytes > 4 || interval < 1 ||
+      interval > 8 || inInterval < 1 || inInterval > 8 ||
+      packetSize < channels * sampleBytes)
+    return 0;
+  m->endpoint = endpoint;
+  m->packetSize = packetSize;
+  m->channels = channels;
+  m->sampleBytes = sampleBytes;
+  m->interval = interval;
+  m->inInterval = inInterval;
+  m->rate = rate;
+  for (int i = 0; i < OUT_URBS; i++)
+    if (!m->urb[i]) {
+      m->urb[i] = calloc(1, sizeof(struct usbdevfs_urb) +
+                                OUT_MAX_PACKETS * sizeof(struct usbdevfs_iso_packet_desc));
+      if (m->urb[i]) m->urb[i]->buffer = malloc((size_t)OUT_MAX_PACKETS * packetSize);
+      if (!m->urb[i] || !m->urb[i]->buffer) return 0;
+    }
+  pthread_mutex_lock(&c->lock);
+  m->in = 0;
+  m->at = 0;
+  m->primed = 0;
+  pthread_mutex_unlock(&c->lock);
+  m->want = 1;
+  return 1;
+}
+
+// Interleaved 16 bit stereo at the amp's rate.
+void fretty_music_write(capture *c, const int16_t *s, int frames, float gain) {
+  music *m = &c->m;
+  if (!m->want) return;
+  pthread_mutex_lock(&c->lock);
+  for (int i = 0; i < frames; i++, m->in++) {
+    size_t at = (size_t)(m->in % STORE) * 2;
+    m->store[at] = s[i * 2] / 32768.f * gain;
+    m->store[at + 1] = s[i * 2 + 1] / 32768.f * gain;
+  }
+  if ((double)m->in - m->at > STORE - TAPS * 4) m->at = (double)m->in - TARGET;
+  pthread_mutex_unlock(&c->lock);
+}
+
+void fretty_music_stop(capture *c) {
+  c->m.want = 0;
+  for (int i = 0; i < 100 && c->m.running && !c->dead; i++) usleep(4000);
 }
 
 // Hands an interface back to Android's own driver.
@@ -364,11 +629,11 @@ int fretty_give_back(int fd, int iface) {
 #define JNI(ret, name) \
   JNIEXPORT ret JNICALL Java_com_tuntori_mightieramp_UsbSound_##name
 
-JNI(jintArray, findFormat)(JNIEnv *env, jclass k, jbyteArray raw) {
+JNI(jintArray, findFormat)(JNIEnv *env, jclass k, jbyteArray raw, jboolean out) {
   jsize len = (*env)->GetArrayLength(env, raw);
   jbyte *d = (*env)->GetByteArrayElements(env, raw, NULL);
   usb_format f;
-  int ok = d && fretty_find_format((const uint8_t *)d, len, &f);
+  int ok = d && find_format((const uint8_t *)d, len, &f, out ? 1 : 0);
   if (d) (*env)->ReleaseByteArrayElements(env, raw, d, JNI_ABORT);
   if (!ok) return NULL;
   jint v[13] = {f.iface,        f.alt,         f.endpoint, f.packetSize,
@@ -402,6 +667,25 @@ JNI(jlong, lostBytes)(JNIEnv *env, jclass k, jlong h) {
 
 JNI(void, stop)(JNIEnv *env, jclass k, jlong h) {
   fretty_stop((capture *)(intptr_t)h);
+}
+
+JNI(jboolean, musicStart)(JNIEnv *env, jclass k, jlong h, jint ep, jint packet,
+                          jint channels, jint bytes, jint interval, jint inInterval,
+                          jint rate) {
+  return (jboolean)fretty_music_start((capture *)(intptr_t)h, ep, packet, channels,
+                                      bytes, interval, inInterval, rate);
+}
+
+JNI(void, musicWrite)(JNIEnv *env, jclass k, jlong h, jshortArray s, jint frames,
+                      jfloat gain) {
+  jshort *p = (*env)->GetShortArrayElements(env, s, NULL);
+  if (!p) return;
+  fretty_music_write((capture *)(intptr_t)h, p, frames, gain);
+  (*env)->ReleaseShortArrayElements(env, s, p, JNI_ABORT);
+}
+
+JNI(void, musicStop)(JNIEnv *env, jclass k, jlong h) {
+  fretty_music_stop((capture *)(intptr_t)h);
 }
 
 JNI(jint, giveBack)(JNIEnv *env, jclass k, jint fd, jint iface) {

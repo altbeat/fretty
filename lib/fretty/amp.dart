@@ -188,21 +188,8 @@ class Amp extends ChangeNotifier with _Connection {
     notifyListeners();
   }
 
-  /// Sends a routing without keeping it, for the music test.
-  void tryUsb(int mode, int mix) {
-    if (!connected) return;
-    _usb.setUsbMode(mode);
-    _usb.setUsbDryWetVol(mix);
-  }
-
-  /// Keeps what the music test found out, and goes back to recording.
-  void keepMusicTest(bool works, int mix) {
-    store.setUsb((u) => u
-      ..musicRecords = works
-      ..phoneMix = mix);
-    _sendUsbMode();
-    notifyListeners();
-  }
+  /// Before music starts: make sure the amp is still set to pass it on.
+  void readyForMusic() => _sendUsbMode();
 
   void setSpeakerOnly(bool on) {
     if (on == speakerOnly || _busy || !connected) return;
@@ -238,7 +225,9 @@ class Amp extends ChangeNotifier with _Connection {
     if (!connected || speakerOnly) return;
     final u = store.usb;
     if (_forPhone) {
-      tryUsb(0x11, u.phoneMix);
+      // loopback, with guitar and music both at full strength
+      _usb.setUsbMode(0x11);
+      _usb.setUsbDryWetVol(50);
       return;
     }
     _usb.setUsbMode(switch (u.mode) {

@@ -178,7 +178,7 @@ object Recordings {
                 setAudioAttributes(android.media.AudioAttributes.Builder()
                     .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
                     .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                if (Build.VERSION.SDK_INT >= 28 && Recorder.armed) {
+                if (Build.VERSION.SDK_INT >= 28 && Recorder.armed && !MusicFeed.on) {
                     // the default would be the USB port that we are holding
                     preferredDevice = Recorder.audibleOutput()
                 }

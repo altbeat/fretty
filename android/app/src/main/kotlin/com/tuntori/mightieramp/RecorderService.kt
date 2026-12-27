@@ -27,6 +27,29 @@ class RecorderService : Service() {
             if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(i) else app.startService(i)
         }
 
+        private var running: RecorderService? = null
+
+        /** Runs also as one that receives other apps' sound, then begins. */
+        fun withMusic(): Boolean {
+            val s = running ?: return false
+            return try {
+                s.show(music = true)
+                MusicFeed.begin()
+                true
+            } catch (e: Exception) {
+                android.util.Log.w("FrettyService", "music", e)
+                false
+            }
+        }
+
+        fun withoutMusic() {
+            if (Recorder.armed) try {
+                running?.show(music = false)
+            } catch (e: Exception) {
+                // it simply stays as it is
+            }
+        }
+
         fun stop(app: Context) {
             app.stopService(Intent(app, RecorderService::class.java))
         }
@@ -36,6 +59,7 @@ class RecorderService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        running = this
         Recorder.attach(this)
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
@@ -51,11 +75,7 @@ class RecorderService : Service() {
     private val manager get() = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(ID, build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        } else {
-            startForeground(ID, build())
-        }
+        show(MusicFeed.on)
         when (intent?.action) {
             RECORD -> Recorder.record()
             STOP -> Recorder.stop()
@@ -67,8 +87,18 @@ class RecorderService : Service() {
     }
 
     override fun onDestroy() {
+        running = null
         Recorder.onNotify = null
         super.onDestroy()
+    }
+
+    private fun show(music: Boolean) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(ID, build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
+                (if (music) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0))
+        } else {
+            startForeground(ID, build())
+        }
     }
 
     private fun act(action: String): PendingIntent = PendingIntent.getService(

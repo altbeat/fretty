@@ -513,64 +513,24 @@ void main() {
         expect(phone.calls, contains('arm'));
         await shot(t, '${name}20_record_nothing');
 
-        await phone.tell({'state': 'READY', 'sound': 'usb'});
+        await phone.tell({'state': 'READY'});
         await settle(t);
-        expect(find.textContaining('took the phone’s sound'), findsOneWidget);
-        await shot(t, '${name}19_record_sound_lost');
-        await t.tap(find.text('Fix'));
+        // loopback, guitar and music both at full strength
+        expect([fake.usbMode, fake.usbMix], [0x11, 50]);
+        await shot(t, '${name}19_record_add_music');
+        phone.microphone = false;
+        await t.tap(find.text('Add music'));
         await settle(t);
-        await shot(t, '${name}25_fix_locked');
-        await phone.tell({'state': 'READY', 'sound': 'usb', 'developer': true});
+        await shot(t, '${name}25_music_explained');
+        await t.tap(find.text('Continue'));
         await settle(t);
-        await shot(t, '${name}26_fix');
-        await t.tap(find.text('Open Developer options'));
+        expect(phone.calls, containsAll(['musicGain 0.5', 'musicOn']));
+        await phone.tell({'state': 'READY', 'music': 'ON', 'musicHeard': false});
         await settle(t);
-        expect(phone.calls, contains('developerSettings'));
-        await t.tapAt(const Offset(180, 10));
+        await shot(t, '${name}26_music_waiting');
+        await phone.tell({'state': 'READY', 'music': 'ON', 'musicHeard': true});
         await settle(t);
-        await phone.tell({'state': 'READY', 'sound': 'bluetooth:WH-1000XM4'});
-        await settle(t);
-        expect(find.textContaining('not the amp'), findsOneWidget);
-        await phone.tell({'state': 'READY', 'sound': 'bluetooth:MIGHTY LITE BT'});
-        await settle(t);
-        // tone and Bluetooth music together
-        expect(fake.usbMode, 0x11);
-        expect(fake.usbMix, 50);
-        await t.tap(find.text('Test'));
-        await settle(t);
-        await shot(t, '${name}27_test');
-        // an amp that lets music through only at one mix
-        phone.hears = () =>
-            phone.toneOn && fake.usbMode == 0x11 && fake.usbMix == 25
-                ? -41.0
-                : -97.0;
-        await t.tap(find.text('Start'));
-        for (int i = 0; i < 12; i++) {
-          await settle(t);
-        }
-        expect(find.textContaining('It works'), findsOneWidget);
-        expect(phone.toneOn, false);
-        expect(store.usb.phoneMix, 25);
-        expect(fake.usbMix, 25);
-        await shot(t, '${name}28_test_done');
-        await t.tap(find.text('Done'));
-        await settle(t);
-        expect(find.text('Guitar and phone music both record'), findsOneWidget);
-        if (name.isEmpty) {
-          // and one that never does
-          phone.hears = () => -97.0;
-          await t.tap(find.text('Test'));
-          await settle(t);
-          await t.tap(find.text('Start'));
-          for (int i = 0; i < 16; i++) {
-            await settle(t);
-          }
-          expect(find.textContaining('does not send'), findsOneWidget);
-          expect([fake.usbMode, fake.usbMix], [0x11, 50]);
-          await shot(t, '29_test_failed');
-          await t.tapAt(const Offset(180, 10));
-          await settle(t);
-        }
+        expect(find.textContaining('and is recorded'), findsOneWidget);
         expect(phone.calls, contains('label Lead'));
         await phone.play(.3, 40, recording: false);
         await settle(t);
@@ -578,7 +538,8 @@ void main() {
 
         await t.ensureVisible(find.byKey(const ValueKey('record-button')));
         await t.tap(find.byKey(const ValueKey('record-button')));
-        await phone.tell({'state': 'RECORDING', 'sound': 'bluetooth:MIGHTY LITE BT'});
+        await phone.tell({'state': 'RECORDING', 'music': 'ON',
+          'musicHeard': true});
         await phone.play(.9, 60);
         await settle(t);
         expect(phone.calls, contains('record'));
@@ -715,22 +676,27 @@ class FakePhone {
           ? call.method
           : '${call.method} ${call.arguments}');
       if (call.method == 'list') return files;
-      if (call.method == 'tone') {
-        toneOn = true;
-        return '';
-      }
-      if (call.method == 'toneOff') toneOn = false;
-      if (call.method == 'listen') return hears();
       return state;
     });
     addTearDown(() => _messenger.setMockMethodCallHandler(_channel, null));
+    // in the permission plugin 1 means granted
+    _messenger.setMockMethodCallHandler(_permissions, (call) async {
+      if (call.method == 'checkPermissionStatus') return microphone ? 1 : 0;
+      if (call.method == 'requestPermissions') {
+        microphone = true;
+        return {for (final p in call.arguments as List) p: 1};
+      }
+      return null;
+    });
+    addTearDown(() => _messenger.setMockMethodCallHandler(_permissions, null));
   }
   static const _channel = MethodChannel('fretty/recorder');
+  static const _permissions =
+      MethodChannel('flutter.baseflow.com/permissions/methods');
   final WidgetTester t;
   final List<String> calls = [];
   List<Map<String, Object>> files = [];
-  bool toneOn = false;
-  double Function() hears = () => -97;
+  bool microphone = true;
   Map<String, Object?> state = {'state': 'NO_AMP', 'saved': 0};
 
   TestDefaultBinaryMessenger get _messenger =>

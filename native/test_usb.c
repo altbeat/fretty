@@ -77,9 +77,11 @@ int main(void) {
   assert(fretty_find_format(uac2, sizeof uac2, &f));
   printf("uac2 if%d alt%d ep%x pkt%d ch%d %dbyte %dbit clock%x\n", f.iface,f.alt,f.endpoint,f.packetSize,f.channels,f.sampleBytes,f.bits,f.clock);
   assert(f.iface==2&&f.alt==1&&f.endpoint==0x82&&f.packetSize==0x188*2&&f.clock==0x29&&f.controlIface==0&&f.uac==2);
+  assert(fretty_find_playback(uac1, sizeof uac1, &f) && f.endpoint == 0x01 && f.iface == 1 && f.bits == 16);
+  assert(fretty_find_playback(uac2, sizeof uac2, &f) && f.endpoint == 0x01 && f.iface == 1 && f.clock == 0x29);
   // nonsense and cut-off data must never read outside
   for (unsigned s = 0; s < 200000; s++) { uint8_t b[sizeof uac2]; memcpy(b, s&1?uac2:uac1, s&1?sizeof uac2:(sizeof uac1<sizeof b?sizeof uac1:sizeof b)); srand(s);
-    for (int k=0;k<4;k++) b[rand()%sizeof b]=rand(); int n=rand()%(sizeof b+1); uint8_t*h=malloc(n?n:1); memcpy(h,b,n); fretty_find_format(h,n,&f); free(h);}  
+    for (int k=0;k<4;k++) b[rand()%sizeof b]=rand(); int n=rand()%(sizeof b+1); uint8_t*h=malloc(n?n:1); memcpy(h,b,n); fretty_find_format(h,n,&f); fretty_find_playback(h,n,&f); free(h);}  
 
   uint8_t buf[16384]; uint32_t want = 0; long frames = 0, jumps = 0;
   reset(); capture *c = fretty_start(3, 0x82, 200, 4, 192000); assert(c);

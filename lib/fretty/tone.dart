@@ -202,10 +202,8 @@ class UsbSettings {
   int? laptopShare;
   bool speakerOnly = false;
 
-  /// The mix at which Bluetooth music reaches the phone's recording, and
-  /// whether the test has shown that it does.
-  int phoneMix = 50;
-  bool? musicRecords;
+  /// How loud phone music goes to the amp while the phone records.
+  int musicVolume = 50;
 
   Map<String, dynamic> toJson() => {
         'mode': mode.name,
@@ -214,8 +212,7 @@ class UsbSettings {
         'playback': playback,
         'laptopShare': laptopShare,
         'speakerOnly': speakerOnly,
-        'phoneMix': phoneMix,
-        'musicRecords': musicRecords,
+        'musicVolume': musicVolume,
       };
 
   void read(Map json) {
@@ -227,8 +224,7 @@ class UsbSettings {
     playback = level('playback');
     laptopShare = level('laptopShare');
     speakerOnly = json['speakerOnly'] == true;
-    phoneMix = level('phoneMix') ?? 50;
-    musicRecords = json['musicRecords'] as bool?;
+    musicVolume = level('musicVolume') ?? 50;
   }
 }
 

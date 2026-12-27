@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../amp.dart';
-import '../music_test.dart';
 import '../recorder.dart';
 import 'amp_sheet.dart';
 import 'laptop_view.dart';
@@ -58,6 +57,17 @@ class _RecordViewState extends State<RecordView> {
                   onChanged: amp.busy ? null : amp.setRecordingLevel),
               const SizedBox(height: 16),
             ],
+            if (rec.musicOn) ...[
+              LevelRow(
+                  label: 'Music volume',
+                  note: 'In the amp and in the recording',
+                  value: amp.store.usb.musicVolume,
+                  onChanged: (v) {
+                    amp.store.setUsb((u) => u.musicVolume = v);
+                    rec.setMusicGain(v / 100);
+                  }),
+              const SizedBox(height: 16),
+            ],
             const Text('Recordings', style: Look.heading),
             const SizedBox(height: 4),
             if (rec.recordings.isEmpty)
@@ -109,43 +119,57 @@ class _RecordViewState extends State<RecordView> {
           null
         ),
     };
-    if (rec.armed && amp.connected && rec.musicOnAmp) {
-      final proven = amp.store.usb.musicRecords;
-      return _Check(
-          ok: proven ?? false,
-          text: switch (proven) {
-            true => 'Guitar and phone music both record',
-            false => 'The amp leaves phone music out of the recording',
-            null => 'Test once that phone music is recorded too',
-          },
-          action: rec.isRecording ? null : 'Test',
-          onTap: () => showSheet(
-              context, (_) => MusicTestSheet(amp: amp, rec: rec)));
-    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Check(ok: rec.armed, text: usb, action: action, onTap: go),
-        _Check(
-            ok: amp.connected,
-            text: amp.connected
-                ? 'Fretty controls the amp'
-                : 'Connect Fretty to the amp, or music is left out',
-            action: amp.connected ? null : 'Connect',
-            onTap: amp.search),
-        _Check(
-            ok: rec.musicOnAmp,
-            text: rec.musicOnAmp
-                ? 'Phone music plays through the amp'
-                : rec.music != null
-                    ? 'Phone music goes to ${rec.music}, not the amp'
-                    : rec.soundLost
-                        ? 'The cable took the phone’s sound, so music is silent'
-                        : 'Phone music is not going to the amp',
-            action: rec.musicOnAmp ? null : 'Fix',
-            onTap: () => showSheet(context, (_) => MusicFix(rec: rec))),
+        if (rec.armed && amp.connected)
+          const _Check(ok: true, text: 'Amp connected by USB and Bluetooth')
+        else ...[
+          _Check(ok: rec.armed, text: usb, action: action, onTap: go),
+          _Check(
+              ok: amp.connected,
+              text: amp.connected
+                  ? 'Fretty controls the amp'
+                  : 'Connect Fretty to the amp',
+              action: amp.connected ? null : 'Connect',
+              onTap: amp.search),
+        ],
+        if (rec.armed && rec.musicPossible) _music(),
       ],
     );
+  }
+
+  Widget _music() => switch (rec.music) {
+        MusicState.asking => const _Check(text: 'Waiting for your answer'),
+        MusicState.checking =>
+          const _Check(text: 'Checking with a short chord. Don’t play yet'),
+        MusicState.on => _Check(
+            ok: rec.musicProblem.isEmpty && rec.musicHeard ? true : null,
+            text: rec.musicProblem.isNotEmpty
+                ? rec.musicProblem
+                : rec.musicHeard
+                    ? 'Phone music plays through the amp and is recorded'
+                    : 'Start your music. If it stays silent, that app does '
+                        'not allow it',
+            action: 'Remove',
+            onTap: rec.removeMusic),
+        MusicState.off || MusicState.failed => _Check(
+            ok: rec.music == MusicState.failed ? false : null,
+            text: rec.music == MusicState.failed
+                ? rec.musicProblem
+                : 'Phone music is not added',
+            action: amp.connected ? 'Add music' : null,
+            onTap: _addMusic),
+      };
+
+  Future<void> _addMusic() async {
+    if (!await rec.musicAllowed()) {
+      if (!mounted) return;
+      final go = await showSheet<bool>(context, (_) => const _MusicSheet());
+      if (go != true) return;
+    }
+    amp.readyForMusic();
+    await rec.addMusic(amp.store.usb.musicVolume / 100);
   }
 
   Widget _deck() => ValueListenableBuilder(
@@ -202,9 +226,10 @@ class _RecordViewState extends State<RecordView> {
 }
 
 class _Check extends StatelessWidget {
-  const _Check(
-      {required this.ok, required this.text, this.action, this.onTap});
-  final bool ok;
+  const _Check({this.ok, required this.text, this.action, this.onTap});
+
+  /// Null for something that is neither right nor wrong.
+  final bool? ok;
   final String text;
   final String? action;
   final VoidCallback? onTap;
@@ -213,12 +238,22 @@ class _Check extends StatelessWidget {
   Widget build(BuildContext context) => ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 40),
         child: Row(children: [
-          Icon(ok ? Icons.check : Icons.close,
-              size: 20, color: ok ? Look.green : Look.accent),
+          Icon(
+              switch (ok) {
+                true => Icons.check,
+                false => Icons.close,
+                null => Icons.music_note
+              },
+              size: 20,
+              color: switch (ok) {
+                true => Look.green,
+                false => Look.accent,
+                null => Look.soft
+              }),
           const SizedBox(width: 10),
           Expanded(
               child: Text(text,
-                  style: Look.note.copyWith(color: ok ? Look.soft : Look.ink))),
+                  style: Look.note.copyWith(color: ok == true ? Look.soft : Look.ink))),
           if (action != null)
             TextButton(
                 onPressed: onTap,
@@ -382,142 +417,40 @@ class _RecordingRow extends StatelessWidget {
   }
 }
 
-/// Android moves the phone's sound to whatever was plugged in last. This
-/// explains the switch that stops it, and offers a quick way for now.
-class MusicFix extends StatelessWidget {
-  const MusicFix({super.key, required this.rec});
-  final Recorder rec;
+/// What Android is about to ask, and why.
+class _MusicSheet extends StatelessWidget {
+  const _MusicSheet();
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: rec,
-        builder: (context, _) => SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(Look.side, 22, Look.side, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('Keep music on the amp', style: Look.title),
-              const SizedBox(height: 6),
-              const Text(
-                  'When the USB cable goes in, Android moves all sound from '
-                  'Bluetooth to the cable. One switch stops that for good.',
-                  style: Look.note),
-              const SizedBox(height: 14),
-              if (!rec.developer) ...[
-                const _Step('1', 'Open About phone and tap Build number seven '
-                    'times. It may be under Software information.'),
-                const _Step('2', 'Come back here and open Developer options.'),
-              ] else ...[
-                const _Step('1', 'Open Developer options and turn on '
-                    '“Disable USB audio routing”.'),
-                const _Step('2', 'Unplug the amp’s USB cable and plug it '
-                    'back in.'),
-              ],
-              const SizedBox(height: 12),
-              Block(rec.developer ? 'Open Developer options' : 'Open About phone',
-                  fill: Fill.black,
-                  onTap: rec.developer
-                      ? rec.openDeveloperSettings
-                      : rec.openAboutPhone),
-              const SizedBox(height: 8),
-              Block('Only for now: choose the amp', onTap: rec.chooseOutput),
-              const SizedBox(height: 12),
-              const Text(
-                  'While the switch is on, USB-C headphones stay silent. '
-                  'Bluetooth and the phone’s speaker work as usual.',
-                  style: Look.note),
-            ],
-          ),
-        ),
-      );
-}
-
-class _Step extends StatelessWidget {
-  const _Step(this.number, this.text);
-  final String number;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(
-              width: 24,
-              child: Text(number,
-                  style: Look.body.copyWith(color: Look.accent))),
-          Expanded(
-              child: Text(text,
-                  style: Look.body.copyWith(fontWeight: FontWeight.w500))),
-        ]),
-      );
-}
-
-/// Plays a chord over Bluetooth and listens for it on the cable.
-class MusicTestSheet extends StatefulWidget {
-  const MusicTestSheet({super.key, required this.amp, required this.rec});
-  final Amp amp;
-  final Recorder rec;
-
-  @override
-  State<MusicTestSheet> createState() => _MusicTestSheetState();
-}
-
-class _MusicTestSheetState extends State<MusicTestSheet> {
-  late final _test = MusicTest(widget.amp, widget.rec);
-
-  @override
-  void dispose() {
-    _test.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: _test,
-        builder: (context, _) => SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(Look.side, 22, Look.side, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('Test the music', style: Look.title),
-              const SizedBox(height: 6),
-              Text(
-                  _test.message.isNotEmpty
-                      ? _test.message
-                      : 'The amp plays a soft chord for a few seconds while '
-                          'Fretty finds the setting that records it. Don’t '
-                          'play the guitar meanwhile.',
-                  style: _test.message.isEmpty
-                      ? Look.note
-                      : Look.body.copyWith(
-                          color: _test.works == true
-                              ? Look.green
-                              : Look.accent)),
-              const SizedBox(height: 16),
-              if (_test.running)
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(3),
-                  child: LinearProgressIndicator(
-                      minHeight: 6,
-                      value: (_test.step / _test.steps).clamp(0.0, 1.0),
-                      backgroundColor: Look.line),
-                )
-              else if (_test.works == true)
-                Block('Done',
-                    fill: Fill.black, onTap: () => Navigator.pop(context))
-              else
-                Block(_test.message.isEmpty ? 'Start' : 'Test again',
-                    fill: Fill.black, onTap: _test.run),
-              if (_test.report.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                Text(_test.report.join('\n'),
-                    style: const TextStyle(
-                        fontSize: 13, height: 1.4, color: Look.soft)),
-              ],
-            ],
-          ),
+  Widget build(BuildContext context) => SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(Look.side, 22, Look.side, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Add phone music', style: Look.title),
+            const SizedBox(height: 6),
+            const Text(
+                'Fretty sends your music to the amp through the cable. The amp '
+                'plays it with your guitar, and both are recorded.',
+                style: Look.note),
+            const SizedBox(height: 14),
+            const Text('Android asks two things', style: Look.body),
+            const SizedBox(height: 6),
+            const Text(
+                'Permission to record audio. Android uses the same one for the '
+                'microphone, but Fretty only receives music from other apps '
+                'and never opens the microphone.',
+                style: Look.note),
+            const SizedBox(height: 8),
+            const Text(
+                'Permission to share your screen, each time. That is how '
+                'Android hands over other apps’ sound. The picture is not used.',
+                style: Look.note),
+            const SizedBox(height: 16),
+            Block('Continue',
+                fill: Fill.black, onTap: () => Navigator.pop(context, true)),
+          ],
         ),
       );
 }

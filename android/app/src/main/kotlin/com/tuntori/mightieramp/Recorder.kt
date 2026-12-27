@@ -9,11 +9,9 @@ import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
-import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import android.media.MediaRouter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -73,6 +71,10 @@ object Recorder {
     private val writerLock = Object()
     private var filePeak = 0 // under writerLock
     private var nominalRate = 48000
+    private var inInterval = 1
+    private var playback: IntArray? = null
+
+    val rate get() = nominalRate
     private var bits = 24
     @Volatile private var framesSeen = 0L
     @Volatile private var firstFrameAt = 0L
@@ -103,6 +105,7 @@ object Recorder {
                 override fun onAudioDevicesRemoved(d: Array<out AudioDeviceInfo>?) = tell()
             }, main)
         }
+        MusicFeed.attach(app)
         Recordings.rescue(app) { recordingSaved() }
     }
 
@@ -131,48 +134,40 @@ object Recorder {
         }
     }
 
-    private val mediaSound = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_MEDIA)
-        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
-
-    /**
-     * Where the phone's sound goes right now. "bluetooth:name", "usb", or "phone".
-     *
-     * Android picks the device that was connected last, so plugging in the amp
-     * takes the sound away from Bluetooth, to a port that is busy recording.
-     */
-    fun soundGoesTo(): String {
-        if (!attached || Build.VERSION.SDK_INT < 23) return "phone"
-        val outputs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        val used = if (Build.VERSION.SDK_INT >= 33) {
-            audio.getAudioDevicesForAttributes(mediaSound)
-        } else {
-            @Suppress("DEPRECATION")
-            val route = (app.getSystemService(Context.MEDIA_ROUTER_SERVICE) as MediaRouter)
-                .getSelectedRoute(MediaRouter.ROUTE_TYPE_LIVE_AUDIO)
-            val name = route?.name?.toString()
-            val bluetooth = outputs.filter { isBluetooth(it) }
-            val usbOut = outputs.filter { isUsb(it) }
-            when {
-                bluetooth.any { it.productName?.toString() == name } || usbOut.isEmpty() -> bluetooth
-                else -> usbOut
-            }
-        }
-        used.firstOrNull { isBluetooth(it) }?.let { return "bluetooth:${it.productName}" }
-        return if (used.any { isUsb(it) }) "usb" else "phone"
-    }
-
     private fun isBluetooth(d: AudioDeviceInfo) =
         d.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || d.type == 26 // LE headset
 
-    private fun isUsb(d: AudioDeviceInfo) =
-        d.type == AudioDeviceInfo.TYPE_USB_DEVICE || d.type == 22 || // USB headset
-            d.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+    // ------------------------------------------------------------- music out
 
-    fun bluetoothOutput(): AudioDeviceInfo? {
-        if (Build.VERSION.SDK_INT < 23) return null
-        return audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { isBluetooth(it) }
+    /** Opens the way for music to the amp. False when it takes none. */
+    fun openMusic(): Boolean {
+        val p = playback ?: return false
+        val c = connection ?: return false
+        val d = device ?: return false
+        if (handle == 0L || p[0] !in claimed) return false
+        val stream = (0 until d.interfaceCount).map { d.getInterface(it) }
+            .firstOrNull { it.id == p[0] && it.alternateSetting == p[1] } ?: return false
+        if (p[9] == 2 && p[11] != 0) clock2(c, p[11], p[10], nominalRate)
+        if (!c.setInterface(stream)) return false
+        if (p[9] == 1 && p[12] != 0) clock1(c, p[2], nominalRate)
+        return UsbSound.musicStart(handle, p[2], p[3], p[5], p[6], p[4], inInterval, nominalRate)
     }
+
+    fun writeMusic(sound: ShortArray, frames: Int, gain: Float) {
+        val h = handle
+        if (h != 0L) UsbSound.musicWrite(h, sound, frames, gain)
+    }
+
+    fun closeMusic() {
+        if (handle != 0L) UsbSound.musicStop(handle)
+        val p = playback ?: return
+        val d = device ?: return
+        (0 until d.interfaceCount).map { d.getInterface(it) }
+            .firstOrNull { it.id == p[0] && it.alternateSetting == 0 }
+            ?.let { connection?.setInterface(it) }
+    }
+
+    // ------------------------------------------------------------- listening
 
     private class Listening(val samples: FloatArray, val answer: (Double?) -> Unit) {
         var filled = 0
@@ -230,7 +225,7 @@ object Recorder {
             ?: outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
     }
 
-    private fun tell() {
+    fun tell() {
         onState?.invoke()
     }
 
@@ -277,7 +272,7 @@ object Recorder {
             val c = usb.openDevice(d) ?: throw IllegalStateException("could not open")
             connection = c
             device = d
-            val f = UsbSound.findFormat(c.rawDescriptors)
+            val f = UsbSound.findFormat(c.rawDescriptors, false)
                 ?: throw IllegalStateException("no recording format")
             val iface = f[0]; val alt = f[1]; val endpoint = f[2]; val packet = f[3]
             val channels = f[5]; val sampleBytes = f[6]; val uac = f[9]
@@ -304,12 +299,15 @@ object Recorder {
             if (uac == 1 && f[12] != 0) rate = clock1(c, endpoint, rate)
 
             nominalRate = rate
+            inInterval = f[4]
+            playback = UsbSound.findFormat(c.rawDescriptors, true)
             val frame = channels * sampleBytes
             framesSeen = 0
             firstFrameAt = 0
             handle = UsbSound.start(c.fileDescriptor, endpoint, packet, frame, rate * frame)
             if (handle == 0L) throw IllegalStateException("no memory")
-            details += ", $rate Hz"
+            details += ", $rate Hz, " +
+                (playback?.let { "plays ${it[5]} ch ${it[7]} bit" } ?: "plays nothing")
             startReading(SampleConverter(channels, sampleBytes), frame)
 
             wake = (app.getSystemService(Context.POWER_SERVICE) as PowerManager)
@@ -418,7 +416,6 @@ object Recorder {
 
     fun record() {
         if (state != State.READY) return
-        TestTone.stop(app)
         Recordings.stopPlaying()
         try {
             val stamp = SimpleDateFormat("yyyy-MM-dd HH-mm-ss", Locale.US).format(Date())
@@ -492,6 +489,7 @@ object Recorder {
     }
 
     private fun release(gone: Boolean) {
+        MusicFeed.stop()
         main.removeCallbacks(idle)
         reading = false
         reader?.join(1500)
@@ -520,7 +518,10 @@ object Recorder {
     }
 
     // don't keep the phone awake all night for a cable that was forgotten
-    private val idle = Runnable { if (state == State.READY) close() }
+    private val idle: Runnable = Runnable {
+        if (state != State.READY) return@Runnable
+        if (MusicFeed.on) waitIdle() else close()
+    }
 
     private fun waitIdle() {
         main.removeCallbacks(idle)
