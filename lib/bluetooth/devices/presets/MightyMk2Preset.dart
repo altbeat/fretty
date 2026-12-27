@@ -150,6 +150,10 @@ class MightyMk2Preset extends Preset {
       MLD(),
       OptimaAir(),
       Stageman(),
+      // only so that the amp's own presets with them show rightly; the app
+      // never sends these two
+      TwinRvb(),
+      VibroKing(),
     ]);
 
     _cabinetList.addAll([

@@ -34,7 +34,7 @@ enum AmpStatus {
 
 enum Knob { gain, bass, middle, treble, delay, reverb, mod, volume }
 
-enum SaveResult { done, noAnswer, different, notConnected }
+enum SaveResult { done, noAnswer, different, notConnected, onlyThere }
 
 class KnobReading {
   final String label;
@@ -92,6 +92,14 @@ class Amp extends ChangeNotifier with _Connection {
   /// Puts [t] on the amp right away, with the user's tweaks.
   void play(Tone t) {
     if (_busy) return;
+    if (t.fromAmp && connected) {
+      for (int i = 0; i < 7; i++) {
+        if (toneOnAmp(i)?.id == t.id) {
+          selectPreset(i);
+          return;
+        }
+      }
+    }
     _flushTweak();
     _tone = t;
     _load(store.bytesFor(t));
@@ -100,17 +108,28 @@ class Amp extends ChangeNotifier with _Connection {
   }
 
   /// The amp's own preset [ch], as if its PRESET button had been pressed.
-  void selectPreset(int ch) {
-    if (_busy || !connected || _onAmp[ch] == null) return;
+  Future<void> selectPreset(int ch) async {
+    final stored = _onAmp[ch];
+    if (_busy || !connected || stored == null) return;
     _flushTweak();
     if (speakerOnly) _endSpeaker();
-    if (device.selectedChannel != ch) {
-      device.setSelectedChannel(ch,
-          notifyBT: true, sendFullPreset: false, notifyUI: false);
+    void go(int to) => device.setSelectedChannel(to,
+        notifyBT: true, sendFullPreset: false, notifyUI: false);
+    if (channel != ch) {
+      go(ch);
+    } else if (!_delicate(stored)) {
+      _load(stored); // it is there already, with something else on top
+    } else {
+      go((ch + 1) % 7);
+      _lastChannel = channel;
+      _busy = true;
+      await _pause(250);
+      _busy = false;
+      if (!connected) return;
+      go(ch);
     }
     _lastChannel = ch;
-    _tone = toneOnAmp(ch);
-    _load(_onAmp[ch]!);
+    _followAmp();
     notifyListeners();
   }
 
@@ -176,12 +195,23 @@ class Amp extends ChangeNotifier with _Connection {
     _tweakTimer?.cancel();
     _tweakTimer = null;
     store.setTweak(t, null);
+    if (_isAmpOwn(t) && toneOnAmp(channel)?.id == t.id) {
+      selectPreset(channel);
+      return;
+    }
     _load(t.bytes);
     notifyListeners();
   }
 
+  /// Two amp models that can squeal or crash the amp when an app sends them.
+  /// In the amp's own presets they are fine, since the amp loads those itself.
+  static bool leftAlone(int model) => model == 5 || model == 18;
+  static bool _delicate(List<int> b) =>
+      b[3] & 0x40 == 0 && leftAlone(b[3] & 0x3f);
+
   void _load(List<int> bytes) {
     _bytes = List.of(bytes);
+    if (_delicate(_bytes)) _bytes[3] |= 0x40;
     _preset.setupPresetFromNuxDataArray(_bytes);
     if (connected) _control.sendFullPresetSettings();
   }
@@ -683,6 +713,7 @@ class Amp extends ChangeNotifier with _Connection {
   Future<SaveResult> putOnAmp(int ch) async {
     if (!connected) return SaveResult.notConnected;
     if (_busy) return SaveResult.noAnswer;
+    if (_delicate(_bytes) && channel != ch) return SaveResult.onlyThere;
     _flushTweak();
     _busy = true;
     notifyListeners();
@@ -730,7 +761,7 @@ class Amp extends ChangeNotifier with _Connection {
           notifyBT: true, sendFullPreset: false, notifyUI: false);
       await _pause(400);
     }
-    _load(bytes);
+    if (!_delicate(bytes)) _load(bytes); // otherwise it is what plays now
     await _sent();
     await _pause(300);
     if (!connected) return SaveResult.notConnected;

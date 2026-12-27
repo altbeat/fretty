@@ -6,7 +6,6 @@ import '../amp.dart';
 import '../looper.dart';
 import '../recorder.dart';
 import '../tone.dart';
-import 'amp_sheet.dart';
 import 'laptop_view.dart';
 import 'look.dart';
 import 'loop_view.dart';

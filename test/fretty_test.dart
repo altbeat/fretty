@@ -247,13 +247,27 @@ void main() {
       await wait(250);
       expect(fake.live[27], 34);
       expect(amp.isTweaked, false);
+      // this one is a Twin Reverb, which the app itself never sends
+      expect(fake.live[3], 5);
+      expect(amp.tone!.part, 'Twin Rvb');
+      amp.turn(Knob.gain, 60);
+      await wait(100);
+      expect(await amp.putOnAmp(1), SaveResult.onlyThere);
+      expect(await amp.putOnAmp(4), SaveResult.done);
+      expect([fake.stored[4][3], fake.stored[4][27]], [5, 60]);
+      amp.play(quick('metal'));
+      await wait(200);
+      amp.play(amp.toneOnAmp(4)!.copyWith(id: 'song-x'));
+      await wait(200);
+      expect(fake.live[3] & 0x40, 0x40);
       // the same preset again, after a tone of ours was on top of it
       amp.play(quick('metal'));
       await wait(200);
       expect(amp.isPlayingPreset(4), false);
       amp.selectPreset(4);
-      await wait(250);
+      await wait(600);
       expectSound(fake.live, fake.stored[4]);
+      expect(amp.isPlayingPreset(4), true);
     });
 
     test('the amp gets its own presets back', () async {
@@ -397,6 +411,10 @@ void main() {
       amp.play(quick('clean'));
       for (int slot = 0; slot < Slot.names.length; slot++) {
         for (int i = 0; i < amp.effects(slot).length; i++) {
+          if (slot == Slot.amp &&
+              Amp.leftAlone(amp.effects(slot)[i].nuxIndex)) {
+            continue;
+          }
           amp.setEffect(slot, i);
           for (final k in Knob.values) {
             amp.read(k);
@@ -588,6 +606,10 @@ void main() {
         await t.enterText(find.byType(TextField), 'le');
         await settle(t);
         await shot(t, '${name}29_search');
+        await t.enterText(find.byType(TextField), 'LEAD');
+        await settle(t);
+        await t.drag(find.byType(ListView), const Offset(0, -300));
+        await settle(t);
         await t.tap(find.text('Lead'));
         await settle(t);
         await shot(t, '${name}2_tone');
@@ -595,6 +617,9 @@ void main() {
         await t.tap(find.text('Tones'));
         await settle(t);
         await t.tap(find.byTooltip('Clear the search'));
+        await settle(t);
+        await t.dragUntilVisible(find.text('Dreamy'), find.byType(ListView),
+            const Offset(0, -100));
         await settle(t);
         await t.tap(find.text('Dreamy'));
         await settle(t);
@@ -687,7 +712,10 @@ void main() {
         // switching the tone goes on while recording
         await t.tap(find.text('Tones'));
         await settle(t);
-        await t.tap(find.text('Amps'));
+        await t.enterText(find.byType(TextField), 'clean');
+        await settle(t);
+        await t.dragUntilVisible(find.text('Clean'), find.byType(ListView),
+            const Offset(0, -80));
         await settle(t);
         await t.tap(find.text('Clean'));
         await settle(t);
@@ -883,7 +911,7 @@ void main() {
           '${ToneCode.nuxPrefix}${base64Encode([0x13, 1, ...store.songs.first.bytes])}';
       nameAndSave(context, amp, code);
       await settle(t);
-      await t.enterText(find.byType(TextField).first, 'Comfortably Numb');
+      await t.enterText(find.byType(TextField).at(1), 'Comfortably Numb');
       await settle(t);
       await shot(t, '13_name');
       await t.ensureVisible(find.text('Save'));

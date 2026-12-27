@@ -51,8 +51,8 @@ class AmpView extends StatelessWidget {
                   style: Look.note),
             )))
           else
-          Expanded(
-            child: LayoutBuilder(
+            Expanded(
+              child: LayoutBuilder(
               builder: (context, box) => SingleChildScrollView(
                 padding: const EdgeInsets.symmetric(horizontal: Look.side),
                 child: ConstrainedBox(
@@ -71,8 +71,8 @@ class AmpView extends StatelessWidget {
                         GuitarCard(
                             setup: tone.guitar,
                             onTap: () => editDetails(context, amp, tone)),
-                        const SizedBox(height: 14),
                       ],
+                      const SizedBox(height: 14),
                     ],
                   ),
                 ),

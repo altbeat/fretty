@@ -340,5 +340,7 @@ String saveProblem(SaveResult r) => switch (r) {
       SaveResult.noAnswer => 'The amp did not answer. Try once more.',
       SaveResult.different =>
         'The amp kept something else. Try once more.',
+      SaveResult.onlyThere =>
+        'This amp model can only stay under its own number.',
       SaveResult.notConnected => 'The amp is not connected.',
     };

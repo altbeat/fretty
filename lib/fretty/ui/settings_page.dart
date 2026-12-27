@@ -126,7 +126,11 @@ class _Block extends StatelessWidget {
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(Look.side, 16, Look.side, 16),
           itemCount: choices.length,
-          itemBuilder: (context, i) => InkWell(
+          itemBuilder: (context, i) => slot == Slot.amp &&
+                  i != now &&
+                  Amp.leftAlone(choices[i].nuxIndex)
+              ? const SizedBox()
+              : InkWell(
             onTap: () => Navigator.pop(context, i),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 13),
