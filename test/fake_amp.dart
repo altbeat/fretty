@@ -58,6 +58,12 @@ class FakeAmp extends BLEController {
   late List<int> live = List.of(stored[0]);
   int channel = 0;
   int? activeMask;
+  int usbMode = 1, usbMix = 50, usbRec = 50, usbPlay = 50;
+
+  /// What reaches the speaker and the laptop, following NUX's own diagram.
+  bool get guitarHeard => usbMode & 7 != 2 && (usbMode & 7 != 1 || usbMix < 100);
+  bool get anyEffect =>
+      [2, 3, 5, 6, 7, 8, 9].any((head) => live[head] & 0x40 == 0);
   int writes = 0;
   bool switchedOn = true;
   bool deaf = false;
@@ -152,6 +158,10 @@ class FakeAmp extends BLEController {
     switch (d[2]) {
       case 0xb0:
         if (d[3] == 83) activeMask = d[4];
+        if (d[3] == 86) usbRec = d[4];
+        if (d[3] == 87) usbPlay = d[4];
+        if (d[3] == 88) usbMode = d[4];
+        if (d[3] == 89) usbMix = d[4];
         final at = ccToByte[d[3]];
         if (at != null) live[at] = d[4];
       case 0xc0:

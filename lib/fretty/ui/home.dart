@@ -6,6 +6,7 @@ import '../amp.dart';
 import '../tone.dart';
 import 'add_song.dart';
 import 'amp_sheet.dart';
+import 'laptop_view.dart';
 import 'look.dart';
 import 'tone_page.dart';
 import 'tuner_page.dart';
@@ -65,11 +66,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     await SystemNavigator.pop();
   }
 
+  int _tab = 0;
+
   @override
   Widget build(BuildContext context) => PopScope(
         canPop: false,
         onPopInvokedWithResult: (popped, _) {
-          if (!popped) _leave();
+          if (popped) return;
+          if (_tab != 0) {
+            setState(() => _tab = 0);
+          } else {
+            _leave();
+          }
         },
         child: AnnotatedRegion(
           value: Look.bars,
@@ -78,9 +86,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               bottom: false,
               child: ListenableBuilder(
                 listenable: Listenable.merge([amp, amp.store]),
-                builder: (context, _) => _list(context),
+                builder: (context, _) =>
+                    _tab == 0 ? _list(context) : LaptopView(amp: amp),
               ),
             ),
+            bottomNavigationBar: _Tabs(
+                at: _tab, onPick: (i) => setState(() => _tab = i)),
           ),
         ),
       );
@@ -90,12 +101,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final quick = amp.store.quick;
     final songs = amp.store.songs;
     return ListView(
-      padding: EdgeInsets.fromLTRB(Look.side, 4, Look.side,
-          24 + MediaQuery.paddingOf(context).bottom),
+      padding: const EdgeInsets.fromLTRB(Look.side, 4, Look.side, 24),
       children: [
         AmpLine(amp: amp),
         const SizedBox(height: 4),
         const Text('Tones', style: Look.title),
+        if (amp.speakerOnly)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+                'Speaker only is on, so the guitar is silent here. '
+                'Pick a tone to end it.',
+                style: Look.note.copyWith(color: Look.accent)),
+          ),
         const SizedBox(height: 16),
         const Text('Quick tones', style: Look.heading),
         const SizedBox(height: 8),
@@ -138,6 +156,44 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ],
     );
   }
+}
+
+class _Tabs extends StatelessWidget {
+  const _Tabs({required this.at, required this.onPick});
+  final int at;
+  final ValueChanged<int> onPick;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        decoration: const BoxDecoration(
+            color: Colors.white,
+            border: Border(top: BorderSide(color: Look.line))),
+        child: SafeArea(
+          top: false,
+          child: Row(children: [
+            for (final (i, name) in const [(0, 'Tones'), (1, 'Laptop')])
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  selected: i == at,
+                  child: InkWell(
+                    onTap: () => onPick(i),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 17),
+                      child: Text(name,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              fontSize: 16,
+                              fontWeight:
+                                  i == at ? FontWeight.w700 : FontWeight.w500,
+                              color: i == at ? Look.ink : Look.soft)),
+                    ),
+                  ),
+                ),
+              ),
+          ]),
+        ),
+      );
 }
 
 class SongRow extends StatelessWidget {

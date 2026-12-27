@@ -72,6 +72,8 @@ void main() {
       ..switchedOn = on
       ..deaf = false
       ..activeMask = null
+      ..usbMode = 1
+      ..usbMix = 50
       ..lag = const Duration(milliseconds: 1);
     store = ToneStore(null);
     amp = Amp(store);
@@ -245,6 +247,77 @@ void main() {
       expectSound(fake.live, quick('blues').bytes);
     });
 
+    test('speaker only: no guitar, no effects, and back again', () async {
+      await connect();
+      amp.play(quick('lead'));
+      amp.setSpeakerOnly(true);
+      await wait(300);
+      expect(fake.guitarHeard, false);
+      expect(fake.anyEffect, false);
+      expect(fake.live[84], 50);
+      expect(amp.tone, null);
+
+      // neither the amp's knobs nor its button bring effects back
+      fake.turnKnob(73, 90);
+      await wait(250);
+      expect(fake.live[84], 50);
+      fake.pressPreset();
+      await wait(300);
+      expect(fake.anyEffect, false);
+      expect(fake.guitarHeard, false);
+
+      amp.setSpeakerOnly(false);
+      await wait(300);
+      expect(fake.guitarHeard, true);
+      expect(fake.usbMix, 0);
+      expectSound(fake.live, quick('lead').bytes);
+      expect(store.isTweaked(quick('lead')), false);
+    });
+
+    test('quick tapping can not leave the guitar silent', () async {
+      await connect();
+      fake.lag = const Duration(milliseconds: 6);
+      amp.setSpeakerOnly(true);
+      await wait(20);
+      for (final t in store.quick) {
+        amp.play(t);
+        await wait(15);
+      }
+      await wait(700);
+      expect(fake.guitarHeard, true);
+      expect(amp.speakerOnly, false);
+      expectSound(fake.live, store.quick.last.bytes);
+    });
+
+    test('speaker only survives a lost connection', () async {
+      await connect();
+      amp.play(quick('blues'));
+      amp.setSpeakerOnly(true);
+      await wait(200);
+      fake
+        ..disconnectDevice()
+        ..usbMix = 0;
+      await until(() => !amp.connected);
+      await until(() => amp.connected);
+      await wait(300);
+      expect(fake.guitarHeard, false);
+      expect(fake.anyEffect, false);
+    });
+
+    test('USB settings reach the amp', () async {
+      await connect();
+      amp.setUsbMode(UsbMode.plain);
+      amp.setRecordingLevel(70);
+      amp.setPlaybackLevel(35);
+      await wait(60);
+      expect([fake.usbMode, fake.usbRec, fake.usbPlay], [0, 70, 35]);
+      amp.setUsbMode(UsbMode.tone);
+      amp.setLoopback(true);
+      amp.setLaptopShare(40);
+      await wait(60);
+      expect([fake.usbMode, fake.usbMix], [0x11, 40]);
+    });
+
     test('every effect in All settings can be chosen', () async {
       await connect();
       amp.play(quick('clean'));
@@ -298,6 +371,9 @@ void main() {
           const GuitarSetup(Pickup.middle, 3, 4));
       a.remove(a.byId('choo-lo-lead')!);
       a.phoneInCharge = false;
+      a.setUsb((u) => u
+        ..recording = 61
+        ..speakerOnly = true);
       await a.saved;
 
       final b = ToneStore(file);
@@ -308,6 +384,9 @@ void main() {
       expect(b.byId('blues')!.guitar.volume, 3);
       expect(b.byId('choo-lo-lead'), null);
       expect(b.phoneInCharge, false);
+      expect(b.usb.recording, 61);
+      expect(b.usb.playback, null);
+      expect(b.usb.speakerOnly, true);
 
       // a half-written file falls back to the one before
       file.writeAsStringSync('{"songs": [');
@@ -412,6 +491,28 @@ void main() {
         await t.tap(find.text('Connected'));
         await settle(t);
         await shot(t, '${name}9_amp');
+        await close(t);
+      });
+    }
+
+    for (final (name, h, text) in [
+      ('', 780.0, 1.0),
+      ('small_', 600.0, 1.0),
+      ('bigtext_', 780.0, 1.35)
+    ]) {
+      testWidgets('laptop $name', (t) async {
+        await frame(t, h: h, text: text);
+        await open(t);
+        await t.tap(find.text('Laptop'));
+        await settle(t);
+        await shot(t, '${name}16_laptop');
+        await t.tap(find.text('Speaker only'));
+        await settle(t);
+        expect(fake.guitarHeard, false);
+        await shot(t, '${name}17_speaker');
+        await t.tap(find.text('Tones'));
+        await settle(t);
+        await shot(t, '${name}18_home_speaker');
         await close(t);
       });
     }

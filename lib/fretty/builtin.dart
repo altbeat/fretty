@@ -20,7 +20,7 @@ final List<Tone> quickTones = [
       guitar: const GuitarSetup(Pickup.neck, 8, 7),
       bytes: base64Decode(
           'AAAGAgBBQQEEAgAAAAAAAAAAAAA6MioAAAAAOEQuPjgAAAAAAAAAAAAAAAAA'
-          'AAAAACgyAAAAADwkAAAAAC0PDgAAAAAAACocAAAAAAAAMgBkAAAAMgAAAAAA'
+          'AAAAACgyAAAAADwkAAAAAC0PDgAAAAAAACocAAAAAAAAMgBkAAAAIQAAAAAA'
           'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
   Tone(
       id: 'crunch',
@@ -29,7 +29,7 @@ final List<Tone> quickTones = [
       guitar: const GuitarSetup(Pickup.bridge, 9, 8),
       bytes: base64Decode(
           'AABOCwABQUEBBwAAAAAAAAAAAAAjMgAAAAAAOjoyQDo3AAAAAAAAAAAAAAAA'
-          'AAAAABk3AAAAADwkAAAAAEscAAAAAAAAACMUMgAAAAAAMgBkAAAAMgAAAAAA'
+          'AAAAABk3AAAAADwkAAAAAEscAAAAAAAAACMUMgAAAAAAMgBkAAAAQwAAAAAA'
           'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
   Tone(
       id: 'distortion',

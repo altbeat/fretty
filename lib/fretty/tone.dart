@@ -190,6 +190,39 @@ class ToneCode {
   }
 }
 
+/// What the laptop hears of the guitar.
+enum UsbMode { plain, tone, reamp }
+
+/// The amp can't report these, so an empty one means Fretty never set it.
+class UsbSettings {
+  UsbMode mode = UsbMode.tone;
+  bool loopback = false;
+  int? recording;
+  int? playback;
+  int? laptopShare;
+  bool speakerOnly = false;
+
+  Map<String, dynamic> toJson() => {
+        'mode': mode.name,
+        'loopback': loopback,
+        'recording': recording,
+        'playback': playback,
+        'laptopShare': laptopShare,
+        'speakerOnly': speakerOnly,
+      };
+
+  void read(Map json) {
+    mode = UsbMode.values
+        .firstWhere((m) => m.name == json['mode'], orElse: () => UsbMode.tone);
+    loopback = json['loopback'] == true;
+    int? level(String k) => (json[k] as num?)?.toInt().clamp(0, 100);
+    recording = level('recording');
+    playback = level('playback');
+    laptopShare = level('laptopShare');
+    speakerOnly = json['speakerOnly'] == true;
+  }
+}
+
 /// Everything the user keeps: songs, tweaks, switches. One small file.
 class ToneStore extends ChangeNotifier {
   ToneStore(this._file);
@@ -199,6 +232,14 @@ class ToneStore extends ChangeNotifier {
   final Map<String, List<int>> _edits = {};
   final Map<String, Map<String, dynamic>> _details = {};
   final Set<String> _hidden = {};
+
+  final UsbSettings usb = UsbSettings();
+
+  /// Change USB settings through here so that they are kept.
+  void setUsb(void Function(UsbSettings) change) {
+    change(usb);
+    _changed();
+  }
 
   bool _phoneInCharge = true;
   bool _keepAwake = true;
@@ -324,6 +365,7 @@ class ToneStore extends ChangeNotifier {
       ..addAll((json['hidden'] as List? ?? []).cast<String>());
     _phoneInCharge = json['phoneInCharge'] as bool? ?? true;
     _keepAwake = json['keepAwake'] as bool? ?? true;
+    usb.read(json['usb'] as Map? ?? {});
   }
 
   Map<String, dynamic> _toJson() => {
@@ -333,6 +375,7 @@ class ToneStore extends ChangeNotifier {
         'hidden': _hidden.toList(),
         'phoneInCharge': _phoneInCharge,
         'keepAwake': _keepAwake,
+        'usb': usb.toJson(),
       };
 
   Future<void> _writing = Future.value();

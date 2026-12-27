@@ -179,6 +179,10 @@ class BLEMidiHandler {
     return bleController.registerDataListener(listener);
   }
 
+  void clearToneMessages(int lastToneCC) {
+    bleController.clearToneMessages(lastToneCC);
+  }
+
   void clearDataQueue() {
     bleController.clearDataQueue();
   }

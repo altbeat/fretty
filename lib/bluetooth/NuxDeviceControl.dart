@@ -472,7 +472,11 @@ class NuxDeviceControl extends ChangeNotifier {
   void sendFullPresetSettings() {
     if (!isConnected) return;
 
-    BLEMidiHandler.instance().clearDataQueue();
+    if (device.presetClass == "mighty_amps_mk2") {
+      _midiHandler.clearToneMessages(MidiCCValuesPro.MASTER);
+    } else {
+      _midiHandler.clearDataQueue();
+    }
     if (!device.fakeMasterVolume) {
       device.presets[device.selectedChannel].sendVolume();
     }

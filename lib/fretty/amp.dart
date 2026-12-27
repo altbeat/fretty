@@ -11,9 +11,11 @@ import '../bluetooth/devices/NuxConstants.dart';
 import '../bluetooth/devices/NuxMightyLiteMk2.dart';
 import '../bluetooth/devices/NuxDevice.dart';
 import '../bluetooth/devices/effects/Processor.dart';
+import '../bluetooth/devices/features/proUsbSettings.dart';
 import '../bluetooth/devices/features/tuner.dart';
 import '../bluetooth/devices/presets/MightyMk2Preset.dart';
 import '../bluetooth/devices/value_formatters/SwitchFormatters.dart';
+import 'builtin.dart';
 import 'tone.dart';
 
 enum AmpStatus {
@@ -73,7 +75,7 @@ class Amp extends ChangeNotifier with _Connection {
   Tone? _tone;
 
   /// What the amp is set to, or null when we only know it plays its own thing.
-  Tone? get tone => _tone;
+  Tone? get tone => speakerOnly ? null : _tone;
   List<int> _bytes = List.filled(toneLength, 0);
   int _lastChannel = 0;
   bool _busy = false;
@@ -92,6 +94,7 @@ class Amp extends ChangeNotifier with _Connection {
     _flushTweak();
     _tone = t;
     _load(store.bytesFor(t));
+    if (speakerOnly) _endSpeaker();
     notifyListeners();
   }
 
@@ -139,12 +142,94 @@ class Amp extends ChangeNotifier with _Connection {
     _tweakTimer!.cancel();
     _tweakTimer = null;
     final t = _tone;
-    if (t != null) store.setTweak(t, _bytes);
+    if (t != null && !speakerOnly) store.setTweak(t, _bytes);
   }
 
   bool get isTweaked {
     final t = _tone;
     return t != null && !_sameSound(_bytes, t.bytes);
+  }
+
+  // ----------------------------------------------------------------- laptop
+
+  /// The amp is a plain speaker: the untouched guitar goes to the laptop, and
+  /// only what the laptop sends back is heard.
+  bool get speakerOnly => store.usb.speakerOnly;
+
+  ProUsbSettings get _usb => device as ProUsbSettings;
+
+  /// Every block off and the level in the middle.
+  static final List<int> untouched = () {
+    final b = List.of(quickTones.first.bytes);
+    for (final head in [2, 3, 5, 6, 7, 8, 9]) {
+      b[head] |= 0x40;
+    }
+    b[masterIndex] = 50;
+    return List<int>.unmodifiable(b);
+  }();
+
+  void setSpeakerOnly(bool on) {
+    if (on == speakerOnly || _busy || !connected) return;
+    if (on) {
+      _flushTweak();
+      store.setUsb((u) => u.speakerOnly = true);
+      _speakerNow();
+    } else {
+      // the tone first and the guitar after it, so nothing pops up in between
+      final back = _tone ?? store.quick.first;
+      _tone = back;
+      _load(store.bytesFor(back));
+      _endSpeaker();
+    }
+    notifyListeners();
+  }
+
+  void _speakerNow() {
+    _load(untouched);
+    if (!connected) return;
+    _usb.setUsbMode(1);
+    _usb.setUsbDryWetVol(100);
+  }
+
+  void _endSpeaker() {
+    store.setUsb((u) => u.speakerOnly = false);
+    _sendUsbMode();
+    if (connected) _usb.setUsbDryWetVol(store.usb.laptopShare ?? 0);
+  }
+
+  void _sendUsbMode() {
+    if (!connected || speakerOnly) return;
+    final u = store.usb;
+    _usb.setUsbMode(switch (u.mode) {
+      UsbMode.plain => 0,
+      UsbMode.tone => u.loopback ? 0x11 : 1,
+      UsbMode.reamp => 2,
+    });
+  }
+
+  void setUsbMode(UsbMode mode) {
+    store.setUsb((u) => u.mode = mode);
+    _sendUsbMode();
+  }
+
+  void setLoopback(bool on) {
+    store.setUsb((u) => u.loopback = on);
+    _sendUsbMode();
+  }
+
+  void setRecordingLevel(int v) {
+    store.setUsb((u) => u.recording = v);
+    if (connected) _usb.setUsbRecordingVol(v);
+  }
+
+  void setPlaybackLevel(int v) {
+    store.setUsb((u) => u.playback = v);
+    if (connected) _usb.setUsbPlaybackVol(v);
+  }
+
+  void setLaptopShare(int v) {
+    store.setUsb((u) => u.laptopShare = v);
+    if (connected && !speakerOnly) _usb.setUsbDryWetVol(v);
   }
 
   // ------------------------------------------------------------ all settings
@@ -332,13 +417,13 @@ class Amp extends ChangeNotifier with _Connection {
     if (data.length < 5 || data[2] != MidiMessageValues.controlChange) {
       return false;
     }
-    if (!connected || _tone == null) return false;
+    if (!connected || (_tone == null && !speakerOnly)) return false;
     final cc = data[3];
     final expected = _expected(cc);
     if (expected == null) return false;
     if ((expected - data[4]).abs() <= 1) return true;
 
-    if (!store.phoneInCharge) {
+    if (!store.phoneInCharge && !speakerOnly) {
       // the amp's own knob was turned: let it through and follow it
       scheduleMicrotask(_tweaked);
       return false;
@@ -365,6 +450,10 @@ class Amp extends ChangeNotifier with _Connection {
 
   /// The PRESET button on the amp was pressed: show what it switched to.
   void _followAmp() {
+    if (speakerOnly) {
+      _load(untouched);
+      return;
+    }
     _flushTweak();
     final ch = device.selectedChannel;
     final stored = _onAmp[ch];
@@ -384,7 +473,9 @@ class Amp extends ChangeNotifier with _Connection {
       _onAmp[i] = _storedBytes(i);
     }
     _lastChannel = device.selectedChannel;
-    if (_tone != null && !_isAmpOwn(_tone!)) {
+    if (speakerOnly) {
+      _speakerNow();
+    } else if (_tone != null && !_isAmpOwn(_tone!)) {
       // something was already open in the app: the amp follows it
       _load(_bytes);
     } else {
@@ -428,8 +519,13 @@ class Amp extends ChangeNotifier with _Connection {
         return t;
       }
     }
-    final ampName =
-        _peek(stored, () => isOn(Slot.amp) ? effect(Slot.amp).name : 'No amp');
+    final ampName = _peek(
+        stored,
+        () => isOn(Slot.amp)
+            ? effect(Slot.amp).name
+            : stored[3] & 0x40 == 0
+                ? 'other amp model'
+                : 'no amp model');
     return Tone(
         id: 'amp-$ch',
         title: 'Amp preset ${ch + 1}',
@@ -481,6 +577,7 @@ class Amp extends ChangeNotifier with _Connection {
     if (!connected) return SaveResult.notConnected;
     if (_busy) return SaveResult.noAnswer;
     _flushTweak();
+    if (speakerOnly) _endSpeaker();
     _busy = true;
     notifyListeners();
     try {

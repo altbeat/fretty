@@ -132,6 +132,13 @@ abstract class BLEController {
     if (!_sending) _queueSender();
   }
 
+  ///Drops waiting settings of a tone that is about to be replaced, and nothing
+  ///else: channel changes, USB settings and questions stay in line.
+  void clearToneMessages(int lastToneCC) {
+    dataQueue.removeWhere((m) =>
+        m[2] == MidiMessageValues.controlChange && m[3] <= lastToneCC);
+  }
+
   void clearDataQueue() {
     dataQueue.clear();
   }
