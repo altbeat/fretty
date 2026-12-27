@@ -25,7 +25,7 @@ static long slot, playedN;
 static float *guitar, *loopHeard;  // by the amp's own clock
 static float fifo[1 << 16];
 static long fin, fout;
-static int flowing;
+static int flowing, ranDry;
 
 static double ms(void) { return now_ms(); }
 
@@ -59,7 +59,7 @@ static void play(void) {
     for (int f = 0; f < n; f++, playedN++) {
       float v = 0;
       if (flowing && fin > fout) v = fifo[fout++ & 65535] * playLevel;
-      else flowing = 0;
+      else ranDry += flowing, flowing = 0;
       if (playedN < ALL) loopHeard[playedN] = v;
       float g = playedN < ALL ? guitar[playedN] : 0;
       if (s) s[f * 2] = s[f * 2 + 1] = (int32_t)((g * recLevel + v * recLevel * leakLevel) * 2147483000.f);
@@ -217,7 +217,7 @@ static void pedal_like(int z) {
   quiet();
   // --- metronome, one bar counted in, one bar long by itself
   //                 top ring metro bpm beats bars loud keep now
-  double wish[9] = {1, 1, 1, 150, 4, 1, 1, 1, 0};
+  double wish[LOOP_WISHES] = {1, 1, 1, 150, 4, 1, 1, 1, 0, 0};
   fretty_loop_set(C, wish);
   sleep_ms(300);
   fretty_loop_tap(C, 0);
@@ -289,19 +289,53 @@ static void pedal_like(int z) {
   printf("  layer: %.3f where it was played, %.3f and %.3f where not\n", on, off1, off2);
   assert(on > .1 && off1 < on / 15 && off2 < on / 15);
 
+  assert(!ranDry || l->slips);  // the clocks were followed all along
+
+  // --- a bass: the same place in time, one octave down
+  wish[9] = 1;
+  fretty_loop_set(C, wish);
+  while (loop_place(l, l->in) < bar / 2) sleep_ms(2);
+  fretty_loop_tap(C, 0);
+  long bt = l->dubAt + zero;
+  pluck(bt + beat, 196, .35, .3);
+  while (amp_now() < bt + 3 * bar) sleep_ms(2);
+  double down = tone(loopHeard, bt + 2 * bar - bar + beat + 1000, 9600, 98), up = tone(loopHeard, bt + bar + beat + 1000, 9600, 196),
+         none = tone(loopHeard, bt + bar + beat * 3 + 4800, 4800, 98);
+  printf("  bass: %.3f an octave down, %.3f where it was, %.3f elsewhere\n", down, up, none);
+  assert(down > .1 && down > up * 1.3 && none < down / 8);
+  fretty_loop_info(C, v);
+  int bid = l->v[l->n - 1]->id;
+  assert(fretty_loop_bass(C, bid, 0));
+  sleep_ms(2 * bar / 48);
+  long bturn = bt + (amp_now() - bt) / bar * bar - bar;
+  assert(tone(loopHeard, bturn + beat + 1000, 9600, 98) < down / 10);
+  assert(tone(loopHeard, bturn + beat + 1000, 9600, 196) > .1);
+  fretty_loop_remove(C, bid);
+  // and one that was played as a guitar first
+  wish[9] = 0;
+  fretty_loop_set(C, wish);
+  assert(fretty_loop_bass(C, l->v[l->n - 1]->id, 1));
+  sleep_ms(2 * bar / 48);
+  bturn = lt + (amp_now() - lt) / bar * bar - bar;
+  double low9 = tone(loopHeard, bturn + beat + 200, 4800, 450);
+  printf("  a finished layer as bass: %.3f\n", low9);
+  assert(low9 > .05);
+  assert(fretty_loop_bass(C, l->v[l->n - 1]->id, 0));
+  sleep_ms(100);
+
   // --- each layer on its own
-  float *pic = malloc(sizeof(float) * LAYERS * 104), curve[64];
+  float *pic = malloc(sizeof(float) * LAYERS * 105), curve[64];
   int n = fretty_loop_layers(C, pic, 100);
-  assert(n == 208);
-  int id = (int)pic[104];
+  assert(n == 210);
+  int id = (int)pic[105];
   int most = 0;
-  for (int k = 0; k < 100; k++) if (pic[108 + k] > pic[108 + most]) most = k;
+  for (int k = 0; k < 100; k++) if (pic[110 + k] > pic[110 + most]) most = k;
   printf("  picture: tallest at %d of 100\n", most);
   assert(most >= 24 && most <= 27);
   assert(fretty_loop_curve(C, id, curve, 64));
   int peak = 0;
   for (int k = 0; k < 64; k++) if (curve[k] > curve[peak]) peak = k;
-  double hz = 70 * pow(100, peak / 63.0);
+  double hz = 35 * pow(200, peak / 63.0);
   printf("  curve: highest at %.0f Hz\n", hz);
   assert(hz > 780 && hz < 1040);
   fretty_loop_layer(C, id, 0, 1);
@@ -379,7 +413,7 @@ int main(void) {
   struct { int perMs; double play, rec, leak; } cases[] = {{1, .5, .6, 0}, {8, .9, .35, 0}, {1, .5, .8, 1}};
   for (unsigned z = 0; z < sizeof cases / sizeof *cases; z++) {
     perMs = cases[z].perMs; playLevel = cases[z].play; recLevel = cases[z].rec;
-    t0 = owe = 0; slot = playedN = fin = fout = 0; flowing = 0;
+    t0 = owe = 0; slot = playedN = fin = fout = 0; flowing = ranDry = 0;
     qn[0] = qn[1] = dn = pos[0] = pos[1] = 0; asleep = 0; fileEnergy = 0;
     memset(loopHeard, 0, ALL * 4L);
     uint32_t r = 7;
@@ -407,7 +441,7 @@ int main(void) {
     assert(cases[z].leak ? C->l.leak > .5 : C->l.leak == 0);
     while (amp_now() < 48000 * 3 + 4800) sleep_ms(5);
     //                top ring metro bpm beats bars loud keep now
-    double plain[9] = {0, 0, 0, 120, 4, 0, 1, 1, 0};
+    double plain[LOOP_WISHES] = {0, 0, 0, 120, 4, 0, 1, 1, 0, 0};
     fretty_loop_set(C, plain);
 
     long t1 = amp_now();

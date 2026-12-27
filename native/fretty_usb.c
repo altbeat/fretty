@@ -700,7 +700,8 @@ int fretty_loop_open(capture *c, int channels, int sampleBytes, int rate, int se
   l->said = calloc(HIST, sizeof(float));
   l->noise = calloc(HIST, sizeof(float));
   l->pre = calloc(loop_pre_length(l), sizeof(float));
-  if (!l->hist || !l->said || !l->noise || !l->pre) {
+  l->preLow = calloc(loop_pre_length(l), sizeof(float));
+  if (!l->hist || !l->said || !l->noise || !l->pre || !l->preLow) {
     loop_free(l);
     return 0;
   }
@@ -807,7 +808,9 @@ float fretty_loop_probe(capture *c, int first) {
 }
 
 // from the top, ring on, metronome, tempo, beats in a bar, bars (0 = open end),
-// how loud it ticks, tick on after the first recording, tick right now
+// how loud it ticks, tick on after the first recording, tick right now,
+// the next layer is a bass
+#define LOOP_WISHES 10
 void fretty_loop_set(capture *c, const double *v) {
   looper *l = &c->l;
   if (!l->open) return;
@@ -817,6 +820,7 @@ void fretty_loop_set(capture *c, const double *v) {
   l->metro = v[2] != 0;
   l->clickLevel = v[6] < 0 ? 0 : v[6] > 2 ? 2 : (float)v[6];
   l->keepClick = v[7] != 0;
+  l->asBass = v[9] != 0;
   int preview = v[8] != 0;
   l->bpm = v[3] < 30 ? 30 : v[3] > 260 ? 260 : v[3];
   l->wantBeats = v[4] < 1 ? 1 : v[4] > 12 ? 12 : (int)v[4];
@@ -881,8 +885,8 @@ void fretty_loop_tap(capture *c, double age) {
   if (!l->open) return;
   // what may be needed is made first, so that the sound never waits for it
   layer *fresh = NULL, *old = NULL;
-  if (l->state == LOOP_EMPTY) fresh = layer_new(l->max + 1);
-  if (l->state == LOOP_PLAY && loop_can_add(l)) fresh = layer_new(l->len);
+  if (l->state == LOOP_EMPTY) fresh = layer_new(l->max + 1, l->asBass);
+  if (l->state == LOOP_PLAY && loop_can_add(l)) fresh = layer_new(l->len, l->asBass);
   pthread_mutex_lock(&c->lock);
   int64_t i = loop_index_of(l, age);
   switch (l->state) {
@@ -890,6 +894,7 @@ void fretty_loop_tap(capture *c, double age) {
       if (!fresh) break;
       fresh->id = ++l->nextId;
       l->v[0] = fresh;
+      l->octaveOf = NULL;
       l->n = 1;
       fresh = NULL;
       l->len = 0;
@@ -933,6 +938,7 @@ void fretty_loop_tap(capture *c, double age) {
       }
       fresh->id = ++l->nextId;
       l->dub = l->v[l->n++] = fresh;
+      l->octaveOf = NULL;
       fresh = NULL;
       l->dubTop = l->fromTop;
       if (l->fromTop) {
@@ -1059,6 +1065,49 @@ static layer *loop_find(looper *l, int id) {
   return NULL;
 }
 
+// Turns a finished layer into a bass, or back. The guitar itself is kept.
+// Takes a moment for a long loop, so not for the thread that draws.
+int fretty_loop_bass(capture *c, int id, int on) {
+  looper *l = &c->l;
+  float *copy = NULL, *low = NULL;
+  int64_t n = 0;
+  int have = 0;
+  if (!l->open) return 0;
+  pthread_mutex_lock(&c->lock);
+  layer *y = loop_find(l, id);
+  int busy = l->state == LOOP_REC || l->state == LOOP_COUNT || l->dub == y || l->tail == y;
+  if (y && y->low && !busy) {
+    y->bass = on;
+    have = 1;
+  } else if (y && on && !busy && loop_used(l, l->n) + l->len * 4 <= LOOP_ROOM) {
+    n = l->len;
+    if ((copy = malloc(n * sizeof(float)))) memcpy(copy, y->d, n * sizeof(float));
+  }
+  pthread_mutex_unlock(&c->lock);
+  if (have || !copy) return have;
+  low = malloc(n * sizeof(float));
+  bass *b = malloc(sizeof *b);
+  if (low && b) {
+    // the end of the loop leads into its start
+    bass_start(b, l->rate);
+    for (int64_t k = n > l->rate ? n - l->rate : 0; k < n; k++) bass_next(b, copy[k]);
+    for (int64_t k = 0; k < n; k++) low[k] = bass_next(b, copy[k]);
+    pthread_mutex_lock(&c->lock);
+    y = l->open ? loop_find(l, id) : NULL;
+    if (y && !y->low && l->len == n) {
+      y->low = low;
+      y->bass = 1;
+      low = NULL;
+      have = 1;
+    }
+    pthread_mutex_unlock(&c->lock);
+  }
+  free(b);
+  free(copy);
+  free(low);
+  return have;
+}
+
 void fretty_loop_layer(capture *c, int id, int on, float level) {
   looper *l = &c->l;
   if (!l->open) return;
@@ -1138,7 +1187,7 @@ void fretty_loop_info(capture *c, int *v) {
   pthread_mutex_unlock(&c->lock);
 }
 
-// for each layer: id, on, level, undone, and [steps] heights of its picture.
+// for each layer: id, on, level, undone, bass, and [steps] heights of its picture.
 // Gives the number of values written.
 int fretty_loop_layers(capture *c, float *out, int steps) {
   looper *l = &c->l;
@@ -1154,6 +1203,7 @@ int fretty_loop_layers(capture *c, float *out, int steps) {
     out[w++] = y->on;
     out[w++] = y->level;
     out[w++] = y->undone;
+    out[w++] = y->bass;
     for (int s = 0; s < steps; s++) {
       int64_t a = all * s / steps / BLOCK, b = all * (s + 1) / steps / BLOCK;
       float most = 0;
@@ -1191,7 +1241,7 @@ static void loop_fft(float *re, float *im) {
   }
 }
 
-// How strong a layer is from 70 Hz to 7 kHz, in dB, over the whole loop.
+// How strong a layer is from 35 Hz to 7 kHz, in dB, over the whole loop.
 // The steps are equal on a musical scale. Gives 0 when there is nothing.
 int fretty_loop_curve(capture *c, int id, float *out, int steps) {
   looper *l = &c->l;
@@ -1204,7 +1254,7 @@ int fretty_loop_curve(capture *c, int id, float *out, int steps) {
     layer *y = l->open && l->len > 0 && l->state != LOOP_REC ? loop_find(l, id) : NULL;
     if (y) {
       int64_t from = l->len * w / 14;
-      for (int k = 0; k < CURVE; k++) re[k] = y->d[(from + k) % l->len];
+      for (int k = 0; k < CURVE; k++) re[k] = (y->bass && y->low ? y->low : y->d)[(from + k) % l->len];
     }
     pthread_mutex_unlock(&c->lock);
     if (!y) goto done;
@@ -1223,7 +1273,7 @@ int fretty_loop_curve(capture *c, int id, float *out, int steps) {
   if (!windows) goto done;
   for (int s = 0; s < steps; s++) {
     // a sixth of an octave to each side
-    const double f = 70 * pow(100, (double)s / (steps - 1)), bin = (double)l->rate / CURVE;
+    const double f = 35 * pow(200, (double)s / (steps - 1)), bin = (double)l->rate / CURVE;
     double lo = f / 1.122 / bin, hi = f * 1.122 / bin, e = 0;
     for (int k = (int)lo; k <= (int)hi + 1 && k <= CURVE / 2; k++) {
       double a = k - .5 > lo ? k - .5 : lo, b = k + .5 < hi ? k + .5 : hi;
@@ -1336,9 +1386,9 @@ JNI(void, loopVolume)(JNIEnv *env, jclass k, jlong h, jfloat v) {
   fretty_loop_volume((capture *)(intptr_t)h, v);
 }
 JNI(void, loopSet)(JNIEnv *env, jclass k, jlong h, jdoubleArray wishes) {
-  jdouble v[9] = {0};
-  if ((*env)->GetArrayLength(env, wishes) != 9) return;
-  (*env)->GetDoubleArrayRegion(env, wishes, 0, 9, v);
+  jdouble v[LOOP_WISHES] = {0};
+  if ((*env)->GetArrayLength(env, wishes) != LOOP_WISHES) return;
+  (*env)->GetDoubleArrayRegion(env, wishes, 0, LOOP_WISHES, v);
   fretty_loop_set((capture *)(intptr_t)h, v);
 }
 JNI(void, loopLayer)(JNIEnv *env, jclass k, jlong h, jint id, jboolean on, jfloat level) {
@@ -1356,7 +1406,7 @@ JNI(jintArray, loopInfo)(JNIEnv *env, jclass k, jlong h) {
 }
 JNI(jfloatArray, loopLayers)(JNIEnv *env, jclass k, jlong h, jint steps) {
   if (steps < 1 || steps > 400) return NULL;
-  float *v = malloc(LAYERS * (4 + steps) * sizeof(float));
+  float *v = malloc(LAYERS * (5 + steps) * sizeof(float));
   if (!v) return NULL;
   int n = fretty_loop_layers((capture *)(intptr_t)h, v, steps);
   jfloatArray out = (*env)->NewFloatArray(env, n);

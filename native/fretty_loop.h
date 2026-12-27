@@ -8,6 +8,8 @@
 // out as frame o is heard together with index o + lag.
 #include <stdlib.h>
 
+#include "fretty_bass.h"
+
 #define HIST 131072  // the last seconds, in and out, a power of two
 #define PROBE 2048
 #define LAYERS 8
@@ -18,6 +20,9 @@ enum { LOOP_EMPTY, LOOP_REC, LOOP_PLAY, LOOP_DUB, LOOP_STOP, LOOP_COUNT, LOOP_WA
 
 typedef struct {
   float *d, *peak;
+  float *low;       // the same as a bass, when it was wanted
+  float lowMix;     // what is heard: 0 guitar, 1 bass
+  int bass;
   int64_t room;
   int id, on, undone, dead;
   float gain, level;
@@ -49,10 +54,13 @@ typedef struct {
   int64_t tailAt;
   float tailGain, fast, slow;
   int tailCut;
+  bass octave;      // turns what goes into a layer into its bass
+  layer *octaveOf;
+  float *preLow;
   float *pre;       // just before the first recording, for notes a bit early
 
   // wishes
-  int fromTop, ring, metro, wantBeats, wantBars, keepClick, preview;
+  int asBass, fromTop, ring, metro, wantBeats, wantBars, keepClick, preview;
   double bpm;
   float clickLevel;
 
@@ -144,7 +152,8 @@ static float loop_next(looper *l) {
     for (int k = 0; k < l->n; k++) {
       layer *y = l->v[k];
       y->gain = glide(y->gain, y->on && !y->undone && !y->dead ? y->level : 0, 1 / 240.f);
-      v += y->d[p] * y->gain;
+      y->lowMix = glide(y->lowMix, y->bass && y->low, 1 / 480.f);
+      v += (y->lowMix > 0 ? y->d[p] * (1 - y->lowMix) + y->low[p] * y->lowMix : y->d[p]) * y->gain;
     }
     v *= l->playGain * l->volume;
   }
@@ -168,6 +177,13 @@ static void loop_add(looper *l, layer *y, int64_t p, float x) {
   y->d[p] += x;
   float a = fabsf(y->d[p]);
   if (a > y->peak[p / BLOCK]) y->peak[p / BLOCK] = a;
+  if (y->low) {
+    if (l->octaveOf != y) {
+      bass_start(&l->octave, l->rate);
+      l->octaveOf = y;
+    }
+    y->low[p] += bass_next(&l->octave, x);
+  }
 }
 
 // how much of index i belongs to the layer being played in
@@ -221,8 +237,11 @@ static void loop_closed(looper *l) {
   const int pre = loop_pre_length(l);
   if (l->toBeat && l->len > pre * 2)
     for (int k = 0; k < pre; k++) {
-      float w = (float)k / pre;
-      loop_add(l, y, l->len - pre + k, l->pre[k] * w * w);
+      const int64_t p = l->len - pre + k;
+      const float w = (float)k / pre;
+      y->d[p] += l->pre[k] * w * w;
+      if (fabsf(y->d[p]) > y->peak[p / BLOCK]) y->peak[p / BLOCK] = fabsf(y->d[p]);
+      if (y->low) y->low[p] += l->preLow[k];
     }
 }
 
@@ -240,7 +259,16 @@ static float loop_take(looper *l, float x) {
   if (l->state == LOOP_COUNT && i >= l->start) {
     l->state = LOOP_REC;
     const int pre = loop_pre_length(l);
-    for (int k = 0; k < pre; k++) l->pre[k] = l->hist[(l->start - pre + k) & (HIST - 1)];
+    layer *y = l->v[0];
+    if (y->low) {
+      bass_start(&l->octave, l->rate);
+      l->octaveOf = y;
+    }
+    for (int k = 0; k < pre; k++) {
+      const float w = (float)k / pre;
+      l->pre[k] = l->hist[(l->start - pre + k) & (HIST - 1)];
+      if (y->low) l->preLow[k] = bass_next(&l->octave, l->pre[k] * w * w);
+    }
   }
   if (l->state == LOOP_REC) {
     layer *y = l->v[0];
@@ -275,7 +303,7 @@ static float loop_take(looper *l, float x) {
 
 // -------- its layers
 
-static layer *layer_new(int64_t frames) {
+static layer *layer_new(int64_t frames, int asBass) {
   layer *y = calloc(1, sizeof *y);
   if (!y) return NULL;
   y->d = calloc((size_t)frames, sizeof(float));
@@ -283,7 +311,11 @@ static layer *layer_new(int64_t frames) {
   y->room = frames;
   y->on = 1;
   y->level = 1;
-  if (y->d && y->peak) return y;
+  y->bass = asBass;
+  y->lowMix = asBass;
+  if (asBass) y->low = calloc((size_t)frames, sizeof(float));
+  if (y->d && y->peak && (y->low || !asBass)) return y;
+  free(y->low);
   free(y->d);
   free(y->peak);
   free(y);
@@ -292,15 +324,23 @@ static layer *layer_new(int64_t frames) {
 
 static void layer_free(layer *y) {
   if (!y) return;
+  free(y->low);
   free(y->d);
   free(y->peak);
   free(y);
 }
 
+static int64_t loop_used(const looper *l, int n) {
+  int64_t used = 0;
+  for (int k = 0; k < n; k++) used += l->len * (l->v[k]->low ? 2 : 1);
+  return used * (int64_t)sizeof(float);
+}
+
 static int loop_can_add(const looper *l) {
   int n = l->n;
   if (n && l->v[n - 1]->undone) n--;
-  return l->len > 0 && n < LAYERS && (n + 1) * l->len * (int64_t)sizeof(float) <= LOOP_ROOM;
+  return l->len > 0 && n < LAYERS &&
+         loop_used(l, n) + l->len * (l->asBass ? 2 : 1) * (int64_t)sizeof(float) <= LOOP_ROOM;
 }
 
 // ticks for one turn, as whole bars at about the wished tempo
@@ -310,10 +350,10 @@ static int loop_turn_beats(const looper *l) {
 }
 
 static void loop_free(looper *l) {
-  free(l->hist); free(l->said); free(l->noise); free(l->pre);
-  l->hist = l->said = l->noise = l->pre = NULL;
+  free(l->hist); free(l->said); free(l->noise); free(l->pre); free(l->preLow);
+  l->hist = l->said = l->noise = l->pre = l->preLow = NULL;
   for (int k = 0; k < l->n; k++) layer_free(l->v[k]);
   l->n = 0;
-  l->dub = l->tail = NULL;
+  l->dub = l->tail = l->octaveOf = NULL;
 }
 
