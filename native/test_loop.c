@@ -179,6 +179,199 @@ static long place_at(long u, long t1, long L) {
   return where;
 }
 
+// A guitar that is struck now and then instead of playing all the time.
+static void pluck(long at, double f, double loudness, double decay) {
+  pthread_mutex_lock(&mu);
+  for (long i = 0; i < 48000 * 4 && at + i < ALL; i++) {
+    double t = i / 48000.0;
+    guitar[at + i] += loudness * exp(-t / decay) * (t < .001 ? t / .001 : 1) *
+                      (sin(2 * M_PI * f * t) + .3 * sin(4 * M_PI * f * t));
+  }
+  pthread_mutex_unlock(&mu);
+}
+static double tone(const float *x, long at, long n, double f) {
+  double c = 0, s = 0;
+  for (long i = 0; i < n; i++) {
+    double w = .5 - .5 * cos(2 * M_PI * i / n);
+    c += w * x[at + i] * cos(2 * M_PI * f * i / 48000), s += w * x[at + i] * sin(2 * M_PI * f * i / 48000);
+  }
+  return sqrt(c * c + s * s) * 4 / n;
+}
+static void quiet(void) {
+  pthread_mutex_lock(&mu);
+  play();
+  memset(guitar + playedN, 0, (ALL - playedN) * 4L);
+  pthread_mutex_unlock(&mu);
+}
+static int st(void) {
+  int v[LOOP_INFO];
+  fretty_loop_info(C, v);
+  return v[0];
+}
+// the amp's clock against the looper's own numbers
+static long shift(void) { return amp_now() - C->l.in; }
+
+static void pedal_like(int z) {
+  int v[LOOP_INFO];
+  looper *l = &C->l;
+  quiet();
+  // --- metronome, one bar counted in, one bar long by itself
+  //                 top ring metro bpm beats bars loud keep now
+  double wish[9] = {1, 1, 1, 150, 4, 1, 1, 1, 0};
+  fretty_loop_set(C, wish);
+  sleep_ms(300);
+  fretty_loop_tap(C, 0);
+  fretty_loop_info(C, v);
+  assert(v[0] == LOOP_COUNT && v[8] == 4);
+  // numbers of the looper -> the amp's clock, exact: find the first tick
+  sleep_ms(500);
+  long guess = l->grid + shift(), first = -1;
+  for (long q = guess - 6000; q < guess + 6000 && first < 0; q++)
+    if (fabs(loopHeard[q]) > .0008) first = q;
+  assert(first > 0);
+  long zero = first - l->grid;  // off by the first few quiet frames at most
+  assert(labs(zero - (guess - l->grid)) < 48 * 40);
+  const long beat = 48000 * 60 / 150, bar = beat * 4;
+  assert(l->len == bar);
+  long top = l->start + zero;
+  pluck(top - 48 * 30, 300, .3, .15);          // 30 ms too early, as people do
+  pluck(top + beat * 3 + beat / 2, 500, .25, .8);  // still rings when it ends
+  while (amp_now() < top + 2400) sleep_ms(2);
+  assert(st() == LOOP_REC);
+  pluck(top + bar + 4800, 1500, .3, .2);  // new playing: not part of what rings
+  while (amp_now() < top + bar + 4800) sleep_ms(2);
+  assert(st() == LOOP_PLAY);  // closed by itself
+  while (amp_now() < top + 3 * bar + 4800) sleep_ms(2);
+  // ticks, loud on the one, never late
+  double one = tone(loopHeard, top - bar + 100, 4800, 587.33), two = tone(loopHeard, top - bar + beat + 100, 4800, 440);
+  printf("  ticks: %.3f on the one, %.3f on the two\n", one, two);
+  assert(one > two && two > .01);
+  // seamless: the early note is heard before the top of the next turns
+  double early = tone(loopHeard, top + 2 * bar - 48 * 28, 1200, 300), after = tone(loopHeard, top + 2 * bar + 200, 2400, 300);
+  printf("  early note: %.3f before the top, %.3f after\n", early, after);
+  assert(early > .02 && after > .1);
+  // the last note goes on over the seam and fades instead of being cut
+  double end = tone(loopHeard, top + 3 * bar - 2500, 2400, 500), over = tone(loopHeard, top + 2 * bar + 1200, 2400, 500),
+         later = tone(loopHeard, top + 2 * bar + 4400, 2400, 500);
+  printf("  last note: %.3f at the end, %.3f after the seam, %.3f 0.1 s on\n", end, over, later);
+  assert(over > end * .6 && later < over * .75);
+  double copied = tone(loopHeard, top + 2 * bar + 5000, 4800, 1500);
+  printf("  a new note after the seam leaves %.3f\n", copied);
+  assert(copied < .02);
+  double jump = 0, usual = 0;
+  for (long q = top + 2 * bar - 3000; q < top + 2 * bar + 3000; q++) {
+    double d = fabs(loopHeard[q + 1] - 2 * loopHeard[q] + loopHeard[q - 1]);
+    if (labs(q - (top + 2 * bar)) < 240) jump = fmax(jump, d);
+    else usual = fmax(usual, d);
+  }
+  printf("  sharpest corner at the seam %.4f, elsewhere %.4f\n", jump, usual);
+  assert(jump < usual * 1.5 + .002);
+
+  // --- a layer: waits for the top, takes one turn, ends by itself
+  fretty_loop_info(C, v);
+  assert(v[10] == 1500 && v[11] == 1 && v[9]);
+  while (loop_place(l, l->in) < bar / 2 || loop_place(l, l->in) > bar * 3 / 4) sleep_ms(2);
+  fretty_loop_tap(C, 0);
+  fretty_loop_info(C, v);
+  assert(v[0] == LOOP_WAIT && v[8] > 200 && v[3] == 2);
+  long lt = l->dubAt + zero;
+  assert((lt - top) % bar == 0);
+  pluck(lt - beat, 900, .2, .05);       // before the top: not part of it
+  pluck(lt + beat, 900, .3, .1);
+  pluck(lt + bar + beat * 2, 900, .3, .1);  // after its one turn: neither
+  while (amp_now() < lt + 2400) sleep_ms(2);
+  assert(st() == LOOP_DUB);
+  while (amp_now() < lt + bar + 2400) sleep_ms(2);
+  assert(st() == LOOP_PLAY);
+  while (amp_now() < lt + 4 * bar) sleep_ms(2);
+  double on = tone(loopHeard, lt + 2 * bar + beat + 200, 4800, 900), off1 = tone(loopHeard, lt + 3 * bar - beat + 200, 4800, 900),
+         off2 = tone(loopHeard, lt + 2 * bar + beat * 2 + 9600, 4800, 900);
+  printf("  layer: %.3f where it was played, %.3f and %.3f where not\n", on, off1, off2);
+  assert(on > .1 && off1 < on / 15 && off2 < on / 15);
+
+  // --- each layer on its own
+  float *pic = malloc(sizeof(float) * LAYERS * 104), curve[64];
+  int n = fretty_loop_layers(C, pic, 100);
+  assert(n == 208);
+  int id = (int)pic[104];
+  int most = 0;
+  for (int k = 0; k < 100; k++) if (pic[108 + k] > pic[108 + most]) most = k;
+  printf("  picture: tallest at %d of 100\n", most);
+  assert(most >= 24 && most <= 27);
+  assert(fretty_loop_curve(C, id, curve, 64));
+  int peak = 0;
+  for (int k = 0; k < 64; k++) if (curve[k] > curve[peak]) peak = k;
+  double hz = 70 * pow(100, peak / 63.0);
+  printf("  curve: highest at %.0f Hz\n", hz);
+  assert(hz > 780 && hz < 1040);
+  fretty_loop_layer(C, id, 0, 1);
+  sleep_ms(2 * bar / 48 + 200);
+  long now = amp_now();
+  long turn = lt + (now - lt) / bar * bar;
+  double muted = tone(loopHeard, turn - bar + beat + 200, 4800, 900);
+  assert(muted < on / 15);
+  fretty_loop_layer(C, id, 1, 1);
+  fretty_loop_remove(C, id);
+  fretty_loop_info(C, v);
+  assert(v[3] == 1 && v[0] == LOOP_PLAY);
+  assert(!fretty_loop_curve(C, id, curve, 64));
+
+  // eight are the most; the ninth touch changes nothing; free ones start at once
+  wish[0] = 0;
+  fretty_loop_set(C, wish);
+  for (int k = 0; k < 7; k++) {
+    fretty_loop_tap(C, 0);
+    assert(st() == LOOP_DUB);
+    sleep_ms(30);
+    fretty_loop_tap(C, 0);
+    sleep_ms(30);
+    assert(st() == LOOP_PLAY);
+  }
+  fretty_loop_tap(C, 0);
+  fretty_loop_info(C, v);
+  assert(v[0] == LOOP_PLAY && v[3] == 8 && !v[9]);
+  fretty_loop_undo(C);
+  fretty_loop_info(C, v);
+  assert(v[4] && v[9]);
+  fretty_loop_remove(C, (int)pic[0]);
+  fretty_loop_stop(C);
+  sleep_ms(60);
+  fretty_loop_clear(C);
+  fretty_loop_info(C, v);
+  assert(v[0] == LOOP_EMPTY && v[3] == 0);
+
+  // --- open end with a metronome: a sloppy touch still gives whole bars
+  wish[5] = 0;
+  wish[3] = 200;
+  fretty_loop_set(C, wish);
+  fretty_loop_tap(C, 0);
+  long b2 = 48000 * 60 / 200 * 4;
+  while (l->in < l->start + b2 + 48 * 90) sleep_ms(1);  // 90 ms late
+  fretty_loop_tap(C, 0);
+  assert(st() == LOOP_PLAY && l->len == b2);
+  fretty_loop_clear(C);
+  fretty_loop_tap(C, 0);
+  while (l->in < l->start + b2 - 48 * 90) sleep_ms(1);  // 90 ms early
+  fretty_loop_tap(C, 0);
+  assert(st() == LOOP_REC && l->len == b2);
+  sleep_ms(200);
+  assert(st() == LOOP_PLAY);
+  fretty_loop_clear(C);
+  // counting in and changing one's mind
+  fretty_loop_tap(C, 0);
+  assert(st() == LOOP_COUNT);
+  fretty_loop_tap(C, 0);
+  assert(st() == LOOP_EMPTY);
+  wish[2] = 0; wish[8] = 1;
+  fretty_loop_set(C, wish);
+  long p0 = amp_now();
+  sleep_ms(700);
+  assert(tone(loopHeard, p0, 28000, 440) > .001);  // listening to the tempo
+  wish[8] = 0;
+  fretty_loop_set(C, wish);
+  free(pic);
+}
+
 int main(void) {
   setvbuf(stdout, 0, _IONBF, 0);
   guitar = calloc(ALL, 4);
@@ -213,6 +406,9 @@ int main(void) {
     assert(fabs(back - playLevel * recLevel) < .02);
     assert(cases[z].leak ? C->l.leak > .5 : C->l.leak == 0);
     while (amp_now() < 48000 * 3 + 4800) sleep_ms(5);
+    //                top ring metro bpm beats bars loud keep now
+    double plain[9] = {0, 0, 0, 120, 4, 0, 1, 1, 0};
+    fretty_loop_set(C, plain);
 
     long t1 = amp_now();
     fretty_loop_tap(C, 0);
@@ -240,9 +436,9 @@ int main(void) {
     long d2 = amp_now();
     fretty_loop_tap(C, 0);
     sleep_ms(1300);
-    int info[7];
+    int info[LOOP_INFO];
     fretty_loop_info(C, info);
-    assert(info[0] == LOOP_PLAY && info[3] && info[4]);
+    assert(info[0] == LOOP_PLAY && info[3] == 2 && !info[4]);
     long w = d2 + 9600, n = 12000;
     double e = 0, ref = 0;
     // heard = first loop + every pass of the layer, whole loops ago
@@ -292,6 +488,7 @@ int main(void) {
     long u0 = amp_now() - 15000;
     while ((u0 - t1) % L > L - 14000 || (u0 - t1) % L < 2000) u0 -= 500;
     assert(C->l.slips == 0);
+    if (cases[z].leak) goto pedal;  // rare enough without a hole on top
     asleep = 90;
     sleep_ms(1500);
     u = amp_now() - 15000;
@@ -317,6 +514,9 @@ int main(void) {
     fretty_loop_stop(C);
     fretty_loop_info(C, info);
     assert(info[0] == LOOP_STOP && info[2] > 450 && info[2] < 700);
+  pedal:
+    fretty_loop_clear(C);
+    pedal_like(z);
     fretty_loop_close(C);
     fretty_music_stop(C);
     reading = 0;
