@@ -1,0 +1,56 @@
+name: Build Android app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [tone-app]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # 3.27 is the version the project's lock file asks for; later ones drop code it still uses
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.27.4"
+          channel: stable
+          cache: true
+
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYPASS: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            echo "$KEYSTORE" | base64 -d > android/app/upload.jks
+            printf 'storeFile=upload.jks\nstorePassword=%s\nkeyAlias=upload\nkeyPassword=%s\n' "$KEYPASS" "$KEYPASS" > android/key.properties
+          else
+            echo "::warning::No signing key set. Each build has to be uninstalled before the next one installs."
+          fi
+
+      - run: flutter pub get
+
+      - run: flutter build apk --release --target-platform android-arm64 --build-number ${{ github.run_number }}
+
+      - name: Publish the app file
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk amp-tones-${{ github.run_number }}.apk
+          gh release create "build-${{ github.run_number }}" "amp-tones-${{ github.run_number }}.apk" \
+            --target "$GITHUB_SHA" --prerelease --title "Test build ${{ github.run_number }}" --notes "Android app for arm64 phones."
