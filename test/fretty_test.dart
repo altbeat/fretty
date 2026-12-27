@@ -667,7 +667,7 @@ void main() {
         find.byType(MaterialApp), matchesGoldenFile('shots/$name.png'));
 
     /// Closes the sheet on top.
-    Future<void> close(WidgetTester t) async =>
+    Future<void> closeSheet(WidgetTester t) async =>
         t.state<NavigatorState>(find.byType(Navigator).last).pop();
 
     Future<void> open(WidgetTester t, {bool on = true}) async {
@@ -765,14 +765,14 @@ void main() {
         await t.tap(find.text('Put on amp'));
         await settle(t);
         await shot(t, '${name}7_put_on_amp');
-        await close(t);
+        await closeSheet(t);
         await settle(t);
 
         await t.ensureVisible(find.byType(GuitarStrip));
         await t.tap(find.byType(GuitarStrip));
         await settle(t);
         await shot(t, '${name}8_guitar');
-        await close(t);
+        await closeSheet(t);
         await settle(t);
 
         // one song, three versions, one tap apart
@@ -802,7 +802,7 @@ void main() {
         await t.tap(find.text('Stop'));
         await settle(t);
         expect(phone.calls, contains('tickStop'));
-        await close(t);
+        await closeSheet(t);
         await settle(t);
 
         await t.tap(find.text('Amp connected'));
@@ -979,7 +979,7 @@ void main() {
         await t.tap(find.text('8'));
         await settle(t);
         await shot(t, '${name}46_loop_metronome');
-        await close(t);
+        await closeSheet(t);
         await settle(t);
         await t.tap(find.text('Bass'));
         await settle(t);
@@ -988,7 +988,7 @@ void main() {
         await t.tap(find.byTooltip('Looper settings'));
         await settle(t);
         await shot(t, '${name}47_loop_settings');
-        await close(t);
+        await closeSheet(t);
         await settle(t);
 
         await t.tap(big);
@@ -1107,7 +1107,7 @@ void main() {
       await t.tap(find.text('Add from QR'));
       await settle(t);
       await shot(t, '12_add');
-      await close(t);
+      await closeSheet(t);
       await settle(t);
 
       final context = t.element(find.text('Add from QR'));
@@ -1138,7 +1138,7 @@ void main() {
       pickAndSave(there, amp, many);
       await settle(t);
       expect(find.text('Add 1'), findsOneWidget);
-      await close(t);
+      await closeSheet(t);
       await settle(t);
       await close(t);
     });
