@@ -8,11 +8,12 @@ import 'guitar_card.dart';
 import 'knob.dart';
 import 'look.dart';
 import 'settings_page.dart';
+import 'tuner_page.dart';
 
-/// The tone playing now. The strip at the bottom switches to another one
-/// without leaving, and the knobs move to where that tone has them.
-class TonePage extends StatelessWidget {
-  const TonePage({super.key, required this.amp});
+/// What the amp plays now, with its knobs. The first thing the app shows.
+/// The numbers at the bottom are the amp's own seven presets.
+class AmpView extends StatelessWidget {
+  const AmpView({super.key, required this.amp});
   final Amp amp;
 
   static const _knobs = [
@@ -21,41 +22,35 @@ class TonePage extends StatelessWidget {
   ];
 
   @override
-  Widget build(BuildContext context) => AnnotatedRegion(
-        value: Look.bars,
-        child: Scaffold(
-          body: SafeArea(
-            child: ListenableBuilder(
-              listenable: Listenable.merge([amp, amp.store]),
-              builder: (context, _) {
-                final tone = amp.tone;
-                if (tone == null) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: Look.side),
-                    child: Column(children: [
-                      _top(context, null),
-                      const Expanded(
-                          child: Center(
-                              child: Text('Pick a tone to start.',
-                                  style: Look.note))),
-                      _Strip(amp: amp),
-                    ]),
-                  );
-                }
-                // names and guitar settings may have been edited meanwhile
-                return _page(context, amp.store.byId(tone.id) ?? tone);
-              },
-            ),
-          ),
-        ),
-      );
+  Widget build(BuildContext context) {
+    final tone = amp.tone;
+    // names and guitar settings may have been edited meanwhile
+    return _page(context, tone == null ? null : amp.store.byId(tone.id) ?? tone);
+  }
 
-  Widget _page(BuildContext context, Tone tone) => Column(
+  Widget _page(BuildContext context, Tone? tone) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
               padding: const EdgeInsets.symmetric(horizontal: Look.side),
               child: _top(context, tone)),
+          if (tone == null)
+            Expanded(
+                child: Center(
+                    child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 40),
+              child: Text(
+                  amp.speakerOnly
+                      ? 'Speaker only is on, so the guitar is silent here. '
+                          'Pick a preset or a tone to end it.'
+                      : amp.connected
+                          ? 'Pick a preset or a tone.'
+                          : 'Switch the amp on, and its preset shows here '
+                              'with all its knobs.',
+                  textAlign: TextAlign.center,
+                  style: Look.note),
+            )))
+          else
           Expanded(
             child: LayoutBuilder(
               builder: (context, box) => SingleChildScrollView(
@@ -71,18 +66,20 @@ class TonePage extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         child: _knobGrid(context),
                       ),
-                      GuitarCard(
-                          setup: tone.guitar,
-                          onTap: amp.store.byId(tone.id) == null
-                              ? null
-                              : () => editDetails(context, amp, tone)),
-                      const SizedBox(height: 14),
+                      // nobody knows a guitar setting for the amp's presets
+                      if (amp.store.byId(tone.id) != null && !tone.fromAmp) ...[
+                        GuitarCard(
+                            setup: tone.guitar,
+                            onTap: () => editDetails(context, amp, tone)),
+                        const SizedBox(height: 14),
+                      ],
                     ],
                   ),
                 ),
               ),
             ),
           ),
+          if (tone != null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Look.side),
             child: Row(children: [
@@ -105,23 +102,64 @@ class TonePage extends StatelessWidget {
                           : null)),
             ]),
           ),
+          if (amp.connected) ...[
+            const SizedBox(height: 12),
+            Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Look.side),
+                child: _presets(context)),
+          ],
           const SizedBox(height: 12),
-          _Strip(amp: amp),
-          const SizedBox(height: 10),
+        ],
+      );
+
+  /// The amp's own seven, like its PRESET button but any of them at once.
+  Widget _presets(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(children: [
+            const Expanded(
+                child: Text('Presets on the amp', style: Look.heading)),
+            if (amp.hasOursOnAmp)
+              InkWell(
+                onTap: amp.busy ? null : () => bringBackOriginals(context, amp),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+                  child: Text('Bring back originals',
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: Look.accent)),
+                ),
+              ),
+          ]),
+          const SizedBox(height: 6),
+          Row(children: [
+            for (int i = 0; i < 7; i++) ...[
+              if (i > 0) const SizedBox(width: 6),
+              Expanded(
+                child: Semantics(
+                  label: 'Preset ${i + 1}',
+                  child: Block('${i + 1}',
+                      height: 48,
+                      textSize: 18,
+                      fill: amp.isPlayingPreset(i) ? Fill.black : Fill.grey,
+                      onTap: amp.busy ? null : () => amp.selectPreset(i)),
+                ),
+              ),
+            ],
+          ]),
         ],
       );
 
   Widget _top(BuildContext context, Tone? tone) => Row(
         children: [
-          Transform.translate(
-            offset: const Offset(-12, 0),
-            child: IconButton(
-                tooltip: 'Back to tones',
-                onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(Icons.arrow_back, color: Look.ink)),
-          ),
-          const Spacer(),
-          AmpLine(amp: amp, short: true),
+          Expanded(child: AmpLine(amp: amp)),
+          TextButton(
+              onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => TunerScreen(amp: amp))),
+              child: const Text('Tuner',
+                  style:
+                      TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
           if (tone != null)
             Transform.translate(
               offset: const Offset(12, 0),
@@ -143,17 +181,25 @@ class TonePage extends StatelessWidget {
             editDetails(context, amp, tone);
           case 'copy':
             saveCopy(context, amp, tone);
+          case 'move':
+            amp.store.setForAmp(tone, !tone.forAmp);
+            Look.say(context,
+                'Moved to ${tone.forAmp ? 'Songs' : 'Amps'} in Tones');
           case 'delete':
             _delete(context, tone);
         }
       },
       itemBuilder: (_) => [
-        if (ours)
+        if (ours && !tone.fromAmp)
           const PopupMenuItem(
               value: 'edit', child: Text('Name and guitar settings')),
         const PopupMenuItem(value: 'copy', child: Text('Save as a new song')),
-        if (ours && !tone.quick)
-          const PopupMenuItem(value: 'delete', child: Text('Delete song')),
+        if (ours && !tone.quick && !tone.fromAmp) ...[
+          PopupMenuItem(
+              value: 'move',
+              child: Text('Move to ${tone.forAmp ? 'Songs' : 'Amps'}')),
+          const PopupMenuItem(value: 'delete', child: Text('Delete')),
+        ],
       ],
     );
   }
@@ -178,7 +224,11 @@ class TonePage extends StatelessWidget {
     );
     if (yes != true || !context.mounted) return;
     amp.store.remove(tone);
-    Navigator.of(context).pop();
+    if (amp.connected) {
+      amp.selectPreset(amp.channel);
+    } else {
+      amp.play(amp.store.quick.first);
+    }
   }
 
   Widget _name(Tone tone) => Column(
@@ -188,7 +238,7 @@ class TonePage extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Look.title),
-          Text(tone.part.isEmpty ? 'Quick tone' : tone.part,
+          Text(tone.part.isEmpty ? 'Fretty tone' : tone.part,
               maxLines: 1, overflow: TextOverflow.ellipsis, style: Look.note),
         ],
       );
@@ -220,81 +270,6 @@ class TonePage extends StatelessWidget {
             ],
           );
         },
-      );
-}
-
-/// Every tone in one row, for switching between songs with one tap.
-class _Strip extends StatefulWidget {
-  const _Strip({required this.amp});
-  final Amp amp;
-
-  @override
-  State<_Strip> createState() => _StripState();
-}
-
-class _StripState extends State<_Strip> {
-  final _here = GlobalKey();
-  String? _shown;
-
-  void _bringIntoView() {
-    final id = widget.amp.tone?.id;
-    if (id == _shown) return;
-    final first = _shown == null;
-    _shown = id;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final at = _here.currentContext;
-      if (at == null) return;
-      Scrollable.ensureVisible(at,
-          alignment: .5,
-          duration: Duration(milliseconds: first ? 1 : 300),
-          curve: Curves.easeOut);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    _bringIntoView();
-    final playing = widget.amp.tone?.id;
-    return SizedBox(
-      height: 46,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: Look.side),
-        child: Row(
-          children: [
-            for (final t in widget.amp.store.all)
-              Padding(
-                key: t.id == playing ? _here : null,
-                padding: const EdgeInsets.only(right: 8),
-                child: _chip(t, t.id == playing),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _chip(Tone t, bool on) => Semantics(
-        button: true,
-        selected: on,
-        child: Material(
-          color: on ? Look.ink : Look.tile,
-          borderRadius: BorderRadius.circular(23),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => widget.amp.play(t),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Center(
-                child: Text(t.fullName,
-                    style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: on ? Colors.white : Look.ink)),
-              ),
-            ),
-          ),
-        ),
       );
 }
 

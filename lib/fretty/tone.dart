@@ -63,13 +63,44 @@ class Tone {
   final GuitarSetup guitar;
   final bool quick;
 
+  /// Listed under Amps rather than Songs. Null when nobody has said.
+  final bool? isAmp;
+
   const Tone(
       {required this.id,
       required this.title,
       this.part = '',
       required this.bytes,
       this.guitar = GuitarSetup.standard,
-      this.quick = false});
+      this.quick = false,
+      this.isAmp});
+
+  /// The amp models that came in the "Famous amps" code.
+  static const _ampNames = {
+    'Fender Deluxe', 'Fender Tweed', 'Roland Jazz Chorus', 'Vox AC30', //
+    'Hiwatt', 'Marshall Plexi', 'Marshall JCM800', 'Soldano', 'Friedman',
+    'Mesa Rectifier', 'Diezel VH4', 'JCM800', 'Fireman lead', 'Funky',
+    'Roads', 'Ambient Heaven', 'Clean Flanger'
+  };
+
+  bool get forAmp => isAmp ?? (quick || fromAmp || _ampNames.contains(title));
+
+  /// One of the presets the amp itself came with.
+  bool get fromAmp => id.startsWith('original-');
+
+  /// Order in lists: by letter, whatever the case.
+  static int byName(Tone a, Tone b) {
+    final c = a.title.toLowerCase().compareTo(b.title.toLowerCase());
+    return c != 0 ? c : a.part.toLowerCase().compareTo(b.part.toLowerCase());
+  }
+
+  bool matches(String words) {
+    final here = '$title $part'.toLowerCase();
+    return words
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .every((w) => here.contains(w));
+  }
 
   String get fullName => part.isEmpty ? title : '$title, $part';
 
@@ -79,14 +110,16 @@ class Tone {
           String? part,
           List<int>? bytes,
           GuitarSetup? guitar,
-          bool? quick}) =>
+          bool? quick,
+          bool? isAmp}) =>
       Tone(
           id: id ?? this.id,
           title: title ?? this.title,
           part: part ?? this.part,
           bytes: bytes ?? this.bytes,
           guitar: guitar ?? this.guitar,
-          quick: quick ?? this.quick);
+          quick: quick ?? this.quick,
+          isAmp: isAmp ?? this.isAmp);
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -94,6 +127,7 @@ class Tone {
         'part': part,
         'bytes': base64Encode(bytes),
         'guitar': guitar.toJson(),
+        if (isAmp != null) 'amp': isAmp,
       };
 
   static Tone? fromJson(dynamic json) {
@@ -105,7 +139,8 @@ class Tone {
           title: json['title'] as String,
           part: (json['part'] ?? '') as String,
           bytes: bytes,
-          guitar: GuitarSetup.fromJson(json['guitar']));
+          guitar: GuitarSetup.fromJson(json['guitar']),
+          isAmp: json['amp'] as bool?);
     } catch (_) {
       return null;
     }
@@ -280,6 +315,22 @@ class ToneStore extends ChangeNotifier {
   final Map<String, Map<String, dynamic>> _details = {};
   final Set<String> _hidden = {};
 
+  /// The presets the amp came with, kept so that they are never lost.
+  List<Tone> _originals = [];
+  List<Tone> get originals => [
+        ..._originals.where((t) => !_hidden.contains(t.id)).map(_withDetails)
+      ];
+  bool get hasOriginals => _originals.isNotEmpty;
+
+  void setOriginals(List<Tone> tones) {
+    _originals = List.of(tones);
+    for (final t in tones) {
+      _hidden.remove(t.id);
+      _details.remove(t.id);
+    }
+    _changed();
+  }
+
   final UsbSettings usb = UsbSettings();
 
   /// Change USB settings through here so that they are kept.
@@ -310,7 +361,7 @@ class ToneStore extends ChangeNotifier {
         ...songTones.where((t) => !_hidden.contains(t.id)).map(_withDetails),
       ];
 
-  List<Tone> get all => [...quick, ...songs];
+  List<Tone> get all => [...originals, ...quick, ...songs];
 
   Tone? byId(String id) {
     for (final t in all) {
@@ -326,7 +377,19 @@ class ToneStore extends ChangeNotifier {
         title: d['title'] as String?,
         part: d['part'] as String?,
         guitar:
-            d['guitar'] == null ? null : GuitarSetup.fromJson(d['guitar']));
+            d['guitar'] == null ? null : GuitarSetup.fromJson(d['guitar']),
+        isAmp: d['amp'] as bool?);
+  }
+
+  /// Moves a tone between the Amps and the Songs list.
+  void setForAmp(Tone t, bool amp) {
+    final i = _songs.indexWhere((s) => s.id == t.id);
+    if (i >= 0) {
+      _songs[i] = _songs[i].copyWith(isAmp: amp);
+    } else {
+      _details[t.id] = {...?_details[t.id], 'amp': amp};
+    }
+    _changed();
   }
 
   /// The user's tweaked version, or the tone as it came.
@@ -335,7 +398,8 @@ class ToneStore extends ChangeNotifier {
   bool isTweaked(Tone t) => _edits.containsKey(t.id);
 
   void setTweak(Tone t, List<int>? bytes) {
-    if (byId(t.id) == null) return;
+    // the amp's own presets come back as they are, as on the amp
+    if (t.fromAmp || byId(t.id) == null) return;
     if (bytes == null || listEquals(bytes, t.bytes)) {
       if (_edits.remove(t.id) == null) return;
     } else {
@@ -373,6 +437,7 @@ class ToneStore extends ChangeNotifier {
       _songs[i] = _songs[i].copyWith(title: title, part: part, guitar: guitar);
     } else {
       _details[t.id] = {
+        ...?_details[t.id],
         'title': title,
         'part': part,
         'guitar': guitar.toJson()
@@ -383,7 +448,7 @@ class ToneStore extends ChangeNotifier {
 
   void remove(Tone t) {
     if (t.quick) return;
-    if (songTones.any((s) => s.id == t.id)) {
+    if (t.fromAmp || songTones.any((s) => s.id == t.id)) {
       _hidden.add(t.id);
     } else {
       _songs.removeWhere((s) => s.id == t.id);
@@ -424,6 +489,9 @@ class ToneStore extends ChangeNotifier {
     _hidden
       ..clear()
       ..addAll((json['hidden'] as List? ?? []).cast<String>());
+    _originals = [
+      for (final t in json['originals'] as List? ?? []) Tone.fromJson(t)
+    ].whereType<Tone>().toList();
     _phoneInCharge = json['phoneInCharge'] as bool? ?? true;
     _keepAwake = json['keepAwake'] as bool? ?? true;
     usb.read(json['usb'] as Map? ?? {});
@@ -434,6 +502,7 @@ class ToneStore extends ChangeNotifier {
         'edits': _edits.map((id, b) => MapEntry(id, base64Encode(b))),
         'details': _details,
         'hidden': _hidden.toList(),
+        'originals': _originals.map((t) => t.toJson()).toList(),
         'phoneInCharge': _phoneInCharge,
         'keepAwake': _keepAwake,
         'usb': usb.toJson(),

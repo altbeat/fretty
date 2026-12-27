@@ -3,15 +3,16 @@ import 'package:flutter/services.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../amp.dart';
+import '../looper.dart';
 import '../recorder.dart';
 import '../tone.dart';
-import 'add_song.dart';
 import 'amp_sheet.dart';
 import 'laptop_view.dart';
 import 'look.dart';
+import 'loop_view.dart';
 import 'record_view.dart';
 import 'tone_page.dart';
-import 'tuner_page.dart';
+import 'tones_view.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.amp, required this.recorder});
@@ -26,6 +27,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Amp get amp => widget.amp;
   Recorder get recorder => widget.recorder;
   bool? _awake;
+  final _place = TonesPlace();
+  late final _looper = Looper(amp, recorder);
 
   @override
   void initState() {
@@ -35,6 +38,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     amp.store.addListener(_keepAwake);
     amp.addListener(_follow);
     recorder.addListener(_follow);
+    _looper;
     amp.start();
     recorder.update();
   }
@@ -46,6 +50,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     amp.removeListener(_follow);
     recorder.removeListener(_follow);
     amp.store.removeListener(_keepAwake);
+    _looper.dispose();
+    _place.dispose();
     super.dispose();
   }
 
@@ -67,15 +73,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       amp.appVisible(true);
-      _tab == 1 ? recorder.arm() : recorder.update();
+      _tab == 2 || _tab == 3 ? recorder.arm() : recorder.update();
     }
     if (state == AppLifecycleState.paused) amp.appVisible(false);
   }
 
+  /// Picking a tone brings up its knobs.
   void _open(Tone t) {
+    FocusScope.of(context).unfocus();
     amp.play(t);
-    Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => TonePage(amp: amp)));
+    setState(() => _tab = 0);
   }
 
   Future<void> _leave() async {
@@ -111,8 +118,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               child: ListenableBuilder(
                 listenable: Listenable.merge([amp, amp.store]),
                 builder: (context, _) => switch (_tab) {
-                  0 => _list(context),
-                  1 => RecordView(amp: amp, recorder: recorder),
+                  0 => AmpView(amp: amp),
+                  1 => TonesView(amp: amp, place: _place, onPick: _open),
+                  2 => LoopView(amp: amp, recorder: recorder, looper: _looper),
+                  3 => RecordView(amp: amp, recorder: recorder),
                   _ => LaptopView(amp: amp),
                 },
               ),
@@ -122,67 +131,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
         ),
       );
-
-  Widget _list(BuildContext context) {
-    final playing = amp.tone?.id;
-    final quick = amp.store.quick;
-    final songs = amp.store.songs;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(Look.side, 4, Look.side, 24),
-      children: [
-        AmpLine(amp: amp),
-        const SizedBox(height: 4),
-        const Text('Tones', style: Look.title),
-        if (amp.speakerOnly)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-                'Speaker only is on, so the guitar is silent here. '
-                'Pick a tone to end it.',
-                style: Look.note.copyWith(color: Look.accent)),
-          ),
-        const SizedBox(height: 16),
-        const Text('Quick tones', style: Look.heading),
-        const SizedBox(height: 8),
-        GridView.count(
-          crossAxisCount: 4,
-          mainAxisSpacing: 8,
-          crossAxisSpacing: 8,
-          childAspectRatio: 1.42,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          children: [
-            for (final t in quick)
-              Block(t.title,
-                  fill: t.id == playing ? Fill.black : Fill.grey,
-                  height: double.infinity,
-                  textSize: 15,
-                  onTap: () => _open(t)),
-            Block('Tuner',
-                fill: Fill.outline,
-                height: double.infinity,
-                  textSize: 15,
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                    builder: (_) => TunerScreen(amp: amp)))),
-          ],
-        ),
-        const SizedBox(height: 26),
-        const Text('Songs', style: Look.heading),
-        const SizedBox(height: 4),
-        for (final t in songs)
-          SongRow(
-              key: ValueKey(t.id),
-              tone: t,
-              playing: t.id == playing,
-              onTap: () => _open(t)),
-        const SizedBox(height: 16),
-        Block('Add from QR code', onTap: () async {
-          final added = await addSong(context, amp);
-          if (added != null && mounted) _open(added);
-        }),
-      ],
-    );
-  }
 }
 
 class _Tabs extends StatelessWidget {
@@ -199,9 +147,11 @@ class _Tabs extends StatelessWidget {
           top: false,
           child: Row(children: [
             for (final (i, name) in const [
-              (0, 'Tones'),
-              (1, 'Record'),
-              (2, 'Laptop')
+              (0, 'Amp'),
+              (1, 'Tones'),
+              (2, 'Looper'),
+              (3, 'Record'),
+              (4, 'Laptop')
             ])
               Expanded(
                 child: Semantics(
@@ -213,8 +163,12 @@ class _Tabs extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(vertical: 17),
                       child: Text(name,
                           textAlign: TextAlign.center,
+                          maxLines: 1,
+                          softWrap: false,
+                          textScaler: MediaQuery.textScalerOf(context)
+                              .clamp(maxScaleFactor: 1.1),
                           style: TextStyle(
-                              fontSize: 16,
+                              fontSize: 15,
                               fontWeight:
                                   i == at ? FontWeight.w700 : FontWeight.w500,
                               color: i == at ? Look.ink : Look.soft)),
@@ -223,55 +177,6 @@ class _Tabs extends StatelessWidget {
                 ),
               ),
           ]),
-        ),
-      );
-}
-
-class SongRow extends StatelessWidget {
-  const SongRow(
-      {super.key,
-      required this.tone,
-      required this.playing,
-      required this.onTap});
-  final Tone tone;
-  final bool playing;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => InkWell(
-        onTap: onTap,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 60),
-          decoration: const BoxDecoration(
-              border: Border(bottom: BorderSide(color: Look.line))),
-          padding: const EdgeInsets.symmetric(vertical: 9),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(tone.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Look.body),
-                    if (tone.part.isNotEmpty)
-                      Text(tone.part,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Look.note),
-                  ],
-                ),
-              ),
-              if (playing)
-                const Text('Playing',
-                    style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: Look.accent)),
-            ],
-          ),
         ),
       );
 }

@@ -114,7 +114,7 @@ class _TunerScreenState extends State<TunerScreen> {
                   Transform.translate(
                     offset: const Offset(-12, 0),
                     child: IconButton(
-                        tooltip: 'Back to tones',
+                        tooltip: 'Back',
                         onPressed: () => Navigator.of(context).pop(),
                         icon: const Icon(Icons.arrow_back, color: Look.ink)),
                   ),

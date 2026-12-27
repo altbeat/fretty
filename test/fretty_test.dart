@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -71,6 +72,7 @@ void main() {
     fake = BLEMidiHandler.instance().bleController as FakeAmp;
     fake
       ..stored = FakeAmp().stored
+      ..factory = FakeAmp().stored
       ..channel = 0
       ..switchedOn = on
       ..deaf = false
@@ -101,7 +103,7 @@ void main() {
     test('connects and reads the seven presets', () async {
       await connect();
       expect(amp.toneOnAmp(3)!.title, 'Amp preset 4');
-      expect(amp.tone!.id, 'amp-0');
+      expect(amp.tone!.id, 'original-1');
       expect(amp.read(Knob.gain).value, 30);
     });
 
@@ -204,7 +206,7 @@ void main() {
       expect(amp.channel, 4);
       fake.pressPreset();
       await wait(50);
-      expect(amp.tone!.id, 'amp-5');
+      expect(amp.tone!.id, 'original-6');
       for (int i = 0; i < 6; i++) {
         fake.pressPreset();
         await wait(20);
@@ -227,6 +229,75 @@ void main() {
       expect(amp.tone!.id, 'clean');
       expect(amp.channel, 0);
     }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('any preset at once, with its knobs, and back as it was', () async {
+      await connect();
+      expect(amp.isPlayingPreset(0), true);
+      amp.selectPreset(4);
+      await wait(250);
+      expect(fake.channel, 4);
+      expect(amp.isPlayingPreset(4), true);
+      expect(amp.read(Knob.gain).value, 34);
+      amp.turn(Knob.gain, 80);
+      await wait(700);
+      expect(fake.live[27], 80);
+      amp.selectPreset(2);
+      await wait(200);
+      amp.selectPreset(4);
+      await wait(250);
+      expect(fake.live[27], 34);
+      expect(amp.isTweaked, false);
+      // the same preset again, after a tone of ours was on top of it
+      amp.play(quick('metal'));
+      await wait(200);
+      expect(amp.isPlayingPreset(4), false);
+      amp.selectPreset(4);
+      await wait(250);
+      expectSound(fake.live, fake.stored[4]);
+    });
+
+    test('the amp gets its own presets back', () async {
+      await connect();
+      expect(store.originals.length, 7);
+      expect(amp.hasOursOnAmp, false);
+      final first = List.of(fake.factory[0]);
+      expect(await amp.putQuickTonesOnAmp((_) {}), SaveResult.done);
+      expect(amp.hasOursOnAmp, true);
+      expect(amp.toneOnAmp(0)!.id, 'clean');
+      expect(await amp.bringBackOriginals(), true);
+      expect(fake.stored[0], first);
+      expect(amp.hasOursOnAmp, false);
+      expect(amp.toneOnAmp(3)!.id, 'original-4');
+      expect(amp.tone!.fromAmp, true);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('originals are not guessed once ours are on the amp', () async {
+      await begin();
+      fake.stored[2] = List.of(store.quick.first.bytes);
+      await amp.start();
+      await until(() => amp.connected);
+      expect(store.hasOriginals, false);
+      expect(amp.hasOursOnAmp, true);
+      expect(amp.toneOnAmp(1)!.id, 'amp-1');
+    });
+
+    test('loops: the guitar alone comes back, then all again', () async {
+      await connect();
+      amp.forPhone = true;
+      await wait(50);
+      expect([fake.usbMode, fake.usbMix], [0x11, 50]);
+      amp.looping = true;
+      await wait(50);
+      expect([fake.usbMode, fake.usbMix], [1, 50]);
+      amp.looping = false;
+      await wait(50);
+      expect(fake.usbMode, 0x11);
+      amp.looping = true;
+      amp.forPhone = false;
+      await wait(50);
+      expect(amp.looping, false);
+      expect(fake.usbMode, 1);
+    });
 
     test('says so when the amp does not answer', () async {
       await connect();
@@ -389,6 +460,30 @@ void main() {
           throwsA(isA<ToneCodeError>()));
     });
 
+    test('two lists, by letter, and a search', () {
+      final store = ToneStore(null);
+      store.addSongs([
+        for (final n in ['zinda', 'Aadat', 'Vox AC30'])
+          store.quick.first.copyWith(title: n, part: 'Heavy part')
+      ]);
+      final all = [...store.all]..sort(Tone.byName);
+      final amps = [for (final t in all) if (t.forAmp) t.title];
+      final songs = [for (final t in all) if (!t.forAmp) t.title];
+      expect(amps.last, 'Vox AC30');
+      expect(amps.first, 'Blues');
+      expect(songs.first, 'Aadat');
+      expect(songs.last, 'zinda');
+      expect(store.songs.first.matches('heavy ZIN'), true);
+      expect(store.songs.first.matches('zinda solo'), false);
+      store.setForAmp(store.songs.first, true);
+      expect(store.songs.first.forAmp, true);
+      final rain = store.byId('purple-rain-solo')!;
+      store.setForAmp(rain, true);
+      store.setDetails(rain, 'Rain', '', rain.guitar);
+      expect(store.byId('purple-rain-solo')!.forAmp, true);
+      expect(store.byId('purple-rain-solo')!.title, 'Rain');
+    });
+
     test('are still there after a restart', () async {
       final dir = Directory.systemTemp.createTempSync();
       final file = File('${dir.path}/tones.json');
@@ -398,6 +493,8 @@ void main() {
       a.setDetails(a.byId('blues')!, 'Blues', '',
           const GuitarSetup(Pickup.middle, 3, 4));
       a.remove(a.byId('choo-lo-lead')!);
+      a.setForAmp(a.songs.first, true);
+      a.setOriginals([a.quick.last.copyWith(id: 'original-1', title: 'Own')]);
       a.phoneInCharge = false;
       a.setUsb((u) => u
         ..recording = 61
@@ -408,6 +505,8 @@ void main() {
       await b.load();
       expect(b.songs.first.title, 'My song');
       expect(b.songs.first.id, song.id);
+      expect(b.songs.first.forAmp, true);
+      expect(b.originals.single.title, 'Own');
       expect(b.isTweaked(b.byId('clean')!), true);
       expect(b.byId('blues')!.guitar.volume, 3);
       expect(b.byId('choo-lo-lead'), null);
@@ -474,15 +573,30 @@ void main() {
         await open(t);
         await shot(t, '${name}1_home');
 
+        // the amp's own preset, open and ready to turn
+        await t.tap(find.text('3'));
+        await settle(t);
+        expect(fake.channel, 2);
+        expect(find.text('Amp preset 3'), findsOneWidget);
+
+        await t.tap(find.text('Tones'));
+        await settle(t);
+        await shot(t, '${name}27_songs');
+        await t.tap(find.text('Amps'));
+        await settle(t);
+        await shot(t, '${name}28_amps');
+        await t.enterText(find.byType(TextField), 'le');
+        await settle(t);
+        await shot(t, '${name}29_search');
         await t.tap(find.text('Lead'));
         await settle(t);
         await shot(t, '${name}2_tone');
         expect(amp.tone!.id, 'lead');
-
+        await t.tap(find.text('Tones'));
+        await settle(t);
+        await t.tap(find.byTooltip('Clear the search'));
+        await settle(t);
         await t.tap(find.text('Dreamy'));
-        await t.pump(const Duration(milliseconds: 16));
-        await t.pump(const Duration(milliseconds: 260));
-        if (name.isEmpty) await shot(t, '3_moving');
         await settle(t);
 
         final gain = find.byType(KnobView).first;
@@ -517,7 +631,7 @@ void main() {
         await t.tapAt(const Offset(180, 10));
         await settle(t);
 
-        await t.tap(find.text('Connected'));
+        await t.tap(find.text('Mighty Lite connected'));
         await settle(t);
         await shot(t, '${name}9_amp');
         await close(t);
@@ -573,12 +687,12 @@ void main() {
         // switching the tone goes on while recording
         await t.tap(find.text('Tones'));
         await settle(t);
+        await t.tap(find.text('Amps'));
+        await settle(t);
         await t.tap(find.text('Clean'));
         await settle(t);
         expect(phone.calls, contains('label Clean'));
         expect(fake.usbMode, 0x11);
-        await t.tap(find.byTooltip('Back to tones'));
-        await settle(t);
         await t.tap(find.text('Laptop'));
         await settle(t);
         await shot(t, '${name}23_laptop_while_recording');
@@ -628,12 +742,124 @@ void main() {
         await settle(t);
         expect(fake.guitarHeard, false);
         await shot(t, '${name}17_speaker');
-        await t.tap(find.text('Tones'));
+        await t.tap(find.text('Amp'));
         await settle(t);
         await shot(t, '${name}18_home_speaker');
         await close(t);
       });
     }
+
+    for (final (name, h, text) in [
+      ('', 780.0, 1.0),
+      ('small_', 600.0, 1.0),
+      ('bigtext_', 780.0, 1.35)
+    ]) {
+      testWidgets('looper $name', (t) async {
+        await frame(t, h: h, text: text);
+        await open(t);
+        await t.tap(find.text('Looper'));
+        await settle(t);
+        await shot(t, '${name}30_looper_no_cable');
+        await phone.tell({'state': 'READY'});
+        await settle(t);
+        await shot(t, '${name}31_looper');
+
+        await t.tap(find.text('Open the looper'));
+        await settle(t);
+        expect(phone.calls, contains('loopOpen'));
+        // everything comes back while the delay is measured
+        expect(fake.usbMode, 0x11);
+        await phone.tell({'state': 'READY', 'loop': 'MEASURING'});
+        await settle(t);
+        await shot(t, '${name}32_loop_measuring');
+        await phone.tell({'state': 'READY', 'loop': 'MEASURED'});
+        await settle(t);
+        expect(fake.usbMode, 1);
+        expect(phone.calls.where((c) => c == 'loopCheck').length, 1);
+        await phone.tell({'state': 'READY', 'loop': 'READY'});
+        Future<void> loop(int s, int at, int len, int has, int on) async {
+          await phone.loop([s, at, len, has, on, 900, 0]);
+          await settle(t);
+        }
+
+        Future<void> rest() => t.runAsync(() => wait(750));
+        final big = find.byKey(const ValueKey('loop-button'));
+        await loop(0, 0, 0, 0, 0);
+        await shot(t, '${name}33_loop_empty');
+        await t.tap(big);
+        await t.tap(big); // a wobble of the toe
+        await settle(t);
+        expect(phone.calls.where((c) => c.startsWith('loopTap')).length, 1);
+        await loop(1, 3400, 0, 0, 0);
+        await shot(t, '${name}34_loop_recording');
+        await loop(2, 5100, 8200, 0, 0);
+        await shot(t, '${name}35_loop_playing');
+        await t.tap(find.byKey(const ValueKey('loop-undo')));
+        expect(phone.calls, isNot(contains('loopUndo')));
+        await loop(3, 2000, 8200, 1, 1);
+        await shot(t, '${name}36_loop_adding');
+        await rest();
+        await t.tap(find.byKey(const ValueKey('loop-undo')));
+        await t.pump();
+        expect(phone.calls, contains('loopUndo'));
+        await loop(2, 6100, 8200, 1, 0);
+        expect(find.text('Redo'), findsOneWidget);
+        await t.tap(find.byKey(const ValueKey('loop-stop')));
+        await loop(4, 0, 8200, 1, 1);
+        expect(phone.calls, contains('loopStop'));
+        await shot(t, '${name}37_loop_stopped');
+        await rest();
+        await t.tap(find.byKey(const ValueKey('loop-stop')));
+        await t.pump();
+        expect(phone.calls, contains('loopClear'));
+
+        // the loop goes on behind the other pages, also with another tone
+        await loop(2, 100, 8200, 0, 0);
+        await t.tap(find.byTooltip('Back'));
+        await settle(t);
+        await shot(t, '${name}38_looper_running');
+        amp.play(quick('lead'));
+        await settle(t);
+        expect(fake.usbMode, 1);
+        await t.tap(find.text('End the loop'));
+        await phone.tell({'state': 'READY', 'loop': 'OFF'});
+        await settle(t);
+        expect(phone.calls, contains('loopClose'));
+        expect(fake.usbMode, 0x11);
+
+        await phone.tell({
+          'state': 'READY',
+          'loop': 'FAILED',
+          'loopProblem': 'The test sound did not come back from the amp'
+        });
+        await t.tap(find.text('Open the looper'));
+        await settle(t);
+        if (name.isEmpty) await shot(t, '39_loop_failed');
+        await close(t);
+      });
+    }
+
+    testWidgets('fretty tones on the amp can be undone', (t) async {
+      await frame(t);
+      await t.runAsync(() => begin());
+      fake.stored[0] = List.of(store.quick.first.bytes);
+      fake.stored[1] = List.of(store.quick[1].bytes);
+      addTearDown(end);
+      await t.runAsync(() async {
+        await amp.start();
+        await until(() => amp.connected);
+      });
+      phone = FakePhone(t);
+      await t.pumpWidget(FrettyApp(amp: amp, recorder: Recorder()));
+      await settle(t);
+      await shot(t, '40_ours_on_amp');
+      await t.tap(find.text('Bring back originals'));
+      await settle(t);
+      await shot(t, '41_bring_back');
+      await t.tap(find.text('Cancel'));
+      await settle(t);
+      await close(t);
+    });
 
     testWidgets('adding, tuner, no amp', (t) async {
       await frame(t);
@@ -642,17 +868,17 @@ void main() {
       await t.tap(find.text('Tuner'));
       await settle(t);
       await shot(t, '11_tuner_idle');
-      await t.tap(find.byTooltip('Back to tones'));
+      await t.tap(find.byTooltip('Back'));
       await settle(t);
-      await t.scrollUntilVisible(find.text('Add from QR code'), 200,
-          scrollable: find.byType(Scrollable).first);
-      await t.tap(find.text('Add from QR code'));
+      await t.tap(find.text('Tones'));
+      await settle(t);
+      await t.tap(find.text('Add from QR'));
       await settle(t);
       await shot(t, '12_add');
       await t.tapAt(const Offset(180, 10));
       await settle(t);
 
-      final context = t.element(find.text('Add from QR code'));
+      final context = t.element(find.text('Add from QR'));
       final code =
           '${ToneCode.nuxPrefix}${base64Encode([0x13, 1, ...store.songs.first.bytes])}';
       nameAndSave(context, amp, code);
@@ -756,6 +982,8 @@ class FakePhone {
     state = s;
     return _send('state', s);
   }
+
+  Future<void> loop(List<int> v) => _send('loop', Int32List.fromList(v));
 
   Future<void> play(double loud, int count, {bool recording = true}) async {
     for (int i = 0; i < count; i++) {

@@ -189,6 +189,11 @@ class _AmpSheetState extends State<AmpSheet> {
                         name: amp.toneOnAmp(i)?.fullName ?? 'Unknown',
                         current: amp.channel == i),
                   const SizedBox(height: 14),
+                  Block('Bring back the originals',
+                      onTap: amp.busy
+                          ? null
+                          : () => bringBackOriginals(context, amp)),
+                  const SizedBox(height: 8),
                   Block(
                       _done != null
                           ? 'Saving ${_done! + 1 > 7 ? 7 : _done! + 1} of 7'
@@ -291,6 +296,43 @@ class PresetRow extends StatelessWidget {
           ]),
         ),
       );
+}
+
+/// Asks first, since the amp forgets what it holds now.
+Future<void> bringBackOriginals(BuildContext context, Amp amp) async {
+  final yes = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      backgroundColor: Colors.white,
+      title: const Text('Bring back the amp’s own presets?', style: Look.body),
+      content: const Text(
+          'This replaces all seven presets on the amp with the ones it came '
+          'with. Your tones stay in Fretty.',
+          style: Look.note),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel', style: TextStyle(color: Look.ink))),
+        TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Bring back')),
+      ],
+    ),
+  );
+  if (yes != true || !context.mounted) return;
+  final say = ScaffoldMessenger.of(context);
+  say
+    ..clearSnackBars()
+    ..showSnackBar(const SnackBar(
+        duration: Duration(seconds: 12),
+        content: Text('Bringing them back. This takes about ten seconds.')));
+  final ok = await amp.bringBackOriginals();
+  say
+    ..clearSnackBars()
+    ..showSnackBar(SnackBar(
+        content: Text(ok
+            ? 'The amp has its own presets again.'
+            : 'The amp did not answer. Turn it off and on, then try again.')));
 }
 
 String saveProblem(SaveResult r) => switch (r) {

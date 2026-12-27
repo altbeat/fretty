@@ -73,6 +73,9 @@ object Recorder {
     private var nominalRate = 48000
     private var inInterval = 1
     private var playback: IntArray? = null
+    private var inChannels = 2
+    private var inBytes = 3
+    private var musicOpen = false
 
     val rate get() = nominalRate
     private var bits = 24
@@ -141,6 +144,7 @@ object Recorder {
 
     /** Opens the way for music to the amp. False when it takes none. */
     fun openMusic(): Boolean {
+        if (musicOpen) return true // the looper and phone music share it
         val p = playback ?: return false
         val c = connection ?: return false
         val d = device ?: return false
@@ -150,7 +154,16 @@ object Recorder {
         if (p[9] == 2 && p[11] != 0) clock2(c, p[11], p[10], nominalRate)
         if (!c.setInterface(stream)) return false
         if (p[9] == 1 && p[12] != 0) clock1(c, p[2], nominalRate)
-        return UsbSound.musicStart(handle, p[2], p[3], p[5], p[6], p[4], inInterval, nominalRate)
+        musicOpen = UsbSound.musicStart(handle, p[2], p[3], p[5], p[6], p[4], inInterval, nominalRate)
+        return musicOpen
+    }
+
+    /** Gives the looper its place in the sound, or 0 when there is none. */
+    fun openLoop(seconds: Int): Long {
+        if (!armed || !UsbSound.loopOpen(handle, inChannels, inBytes, nominalRate, seconds)) return 0
+        if (openMusic()) return handle
+        UsbSound.loopClose(handle)
+        return 0
     }
 
     fun writeMusic(sound: ShortArray, frames: Int, gain: Float) {
@@ -159,6 +172,8 @@ object Recorder {
     }
 
     fun closeMusic() {
+        if (MusicFeed.busy || LoopPedal.on) return
+        musicOpen = false
         if (handle != 0L) UsbSound.musicStop(handle)
         val p = playback ?: return
         val d = device ?: return
@@ -300,6 +315,8 @@ object Recorder {
 
             nominalRate = rate
             inInterval = f[4]
+            inChannels = channels
+            inBytes = sampleBytes
             playback = UsbSound.findFormat(c.rawDescriptors, true)
             val frame = channels * sampleBytes
             framesSeen = 0
@@ -489,7 +506,9 @@ object Recorder {
     }
 
     private fun release(gone: Boolean) {
+        LoopPedal.close()
         MusicFeed.stop()
+        musicOpen = false
         main.removeCallbacks(idle)
         reading = false
         reader?.join(1500)
@@ -520,7 +539,7 @@ object Recorder {
     // don't keep the phone awake all night for a cable that was forgotten
     private val idle: Runnable = Runnable {
         if (state != State.READY) return@Runnable
-        if (MusicFeed.on) waitIdle() else close()
+        if (MusicFeed.on || LoopPedal.on) waitIdle() else close()
     }
 
     private fun waitIdle() {

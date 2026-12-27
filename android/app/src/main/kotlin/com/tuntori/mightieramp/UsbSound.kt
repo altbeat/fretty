@@ -18,5 +18,14 @@ object UsbSound {
     ): Boolean
     @JvmStatic external fun musicWrite(handle: Long, sound: ShortArray, frames: Int, gain: Float)
     @JvmStatic external fun musicStop(handle: Long)
+    @JvmStatic external fun loopOpen(handle: Long, channels: Int, sampleBytes: Int, rate: Int, seconds: Int): Boolean
+    @JvmStatic external fun loopClose(handle: Long)
+    @JvmStatic external fun loopProbe(handle: Long, first: Boolean): Float
+    @JvmStatic external fun loopTap(handle: Long, ageMs: Double)
+    @JvmStatic external fun loopStop(handle: Long)
+    @JvmStatic external fun loopUndo(handle: Long)
+    @JvmStatic external fun loopClear(handle: Long)
+    @JvmStatic external fun loopVolume(handle: Long, volume: Float)
+    @JvmStatic external fun loopInfo(handle: Long): IntArray
     @JvmStatic external fun giveBack(fd: Int, iface: Int): Int
 }

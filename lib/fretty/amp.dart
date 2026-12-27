@@ -66,6 +66,7 @@ class Amp extends ChangeNotifier with _Connection {
     _control.incomingFilter = _onIncoming;
     _control.addListener(_onControlChanged);
     _lastChannel = device.selectedChannel;
+    store.addListener(_forget);
     _listenToConnection();
   }
 
@@ -97,6 +98,76 @@ class Amp extends ChangeNotifier with _Connection {
     if (speakerOnly) _endSpeaker();
     notifyListeners();
   }
+
+  /// The amp's own preset [ch], as if its PRESET button had been pressed.
+  void selectPreset(int ch) {
+    if (_busy || !connected || _onAmp[ch] == null) return;
+    _flushTweak();
+    if (speakerOnly) _endSpeaker();
+    if (device.selectedChannel != ch) {
+      device.setSelectedChannel(ch,
+          notifyBT: true, sendFullPreset: false, notifyUI: false);
+    }
+    _lastChannel = ch;
+    _tone = toneOnAmp(ch);
+    _load(_onAmp[ch]!);
+    notifyListeners();
+  }
+
+  /// The amp plays exactly what it keeps under [ch].
+  bool isPlayingPreset(int ch) =>
+      channel == ch && _tone != null && _tone!.id == toneOnAmp(ch)?.id;
+
+  /// Some of the amp's seven presets were replaced by Fretty's tones.
+  bool get hasOursOnAmp {
+    for (int i = 0; i < 7; i++) {
+      final t = toneOnAmp(i);
+      if (t != null && !_isAmpOwn(t)) return true;
+    }
+    return false;
+  }
+
+  bool _keepOriginals = false;
+
+  /// Makes the amp forget all seven presets and take the ones it was sold with.
+  Future<bool> bringBackOriginals() async {
+    if (!connected || _busy) return false;
+    _flushTweak();
+    if (speakerOnly) _endSpeaker();
+    _tone = null;
+    _keepOriginals = true;
+    device.resetNuxPresets();
+    for (int i = 0; i < 300 && _keepOriginals; i++) {
+      await _pause(100);
+    }
+    final ok = !_keepOriginals && connected;
+    _keepOriginals = false;
+    return ok;
+  }
+
+  /// Keeps a copy of the amp's own presets: the first time they are seen
+  /// untouched, and whenever they were just brought back.
+  void _rememberOriginals() {
+    if (_onAmp.any((b) => b == null)) return;
+    if (!_keepOriginals && (store.hasOriginals || hasOursOnAmp)) return;
+    store.setOriginals([
+      for (int i = 0; i < 7; i++)
+        Tone(
+            id: 'original-${i + 1}',
+            title: 'Amp preset ${i + 1}',
+            part: _ampNameIn(_onAmp[i]!),
+            bytes: List.of(_onAmp[i]!))
+    ]);
+    _keepOriginals = false;
+  }
+
+  String _ampNameIn(List<int> bytes) => _peek(
+      bytes,
+      () => isOn(Slot.amp)
+          ? effect(Slot.amp).name
+          : bytes[3] & 0x40 == 0
+              ? 'other amp model'
+              : 'no amp model');
 
   /// Back to how the tone came.
   void restoreOriginal() {
@@ -176,6 +247,7 @@ class Amp extends ChangeNotifier with _Connection {
   set forPhone(bool on) {
     if (on == _forPhone) return;
     _forPhone = on;
+    if (!on) _looping = false;
     if (on && speakerOnly) {
       if (connected && !_busy) {
         setSpeakerOnly(false);
@@ -185,6 +257,18 @@ class Amp extends ChangeNotifier with _Connection {
     }
     _sendUsbMode();
     if (!on && connected) _usb.setUsbDryWetVol(store.usb.laptopShare ?? 0);
+    notifyListeners();
+  }
+
+  bool _looping = false;
+
+  /// The phone plays loops to the amp. The amp must then send the guitar alone,
+  /// or every layer would be recorded again and again.
+  bool get looping => _looping;
+  set looping(bool on) {
+    if (on == _looping) return;
+    _looping = on;
+    _sendUsbMode();
     notifyListeners();
   }
 
@@ -226,7 +310,7 @@ class Amp extends ChangeNotifier with _Connection {
     final u = store.usb;
     if (_forPhone) {
       // loopback, with guitar and music both at full strength
-      _usb.setUsbMode(0x11);
+      _usb.setUsbMode(_looping ? 1 : 0x11);
       _usb.setUsbDryWetVol(50);
       return;
     }
@@ -502,6 +586,8 @@ class Amp extends ChangeNotifier with _Connection {
     for (int i = 0; i < 7; i++) {
       _onAmp[i] = _storedBytes(i);
     }
+    _forget();
+    _rememberOriginals();
     _lastChannel = device.selectedChannel;
     if (_forPhone) _sendUsbMode();
     if (speakerOnly) {
@@ -537,30 +623,31 @@ class Amp extends ChangeNotifier with _Connection {
 
   // ---------------------------------------------------------- the amp's memory
 
-  static bool _isAmpOwn(Tone t) => t.id.startsWith('amp-');
+  static bool _isAmpOwn(Tone t) => t.id.startsWith('amp-') || t.fromAmp;
 
   /// The tone stored under the amp's button position [ch]: one of ours if the
   /// sound matches, otherwise a nameless one.
-  Tone? toneOnAmp(int ch) {
+  Tone? toneOnAmp(int ch) => (_known ??= List.generate(7, _recognise))[ch];
+
+  /// What [toneOnAmp] found, until a tone or the amp's memory changes.
+  List<Tone?>? _known;
+  void _forget() => _known = null;
+  final Expando<List<int>> _prints = Expando();
+
+  Tone? _recognise(int ch) {
     final stored = _onAmp[ch];
     if (stored == null) return null;
+    bool same(List<int> b) =>
+        listEquals(stored, b) ||
+        _alike(_prints[stored] ??= _fingerprint(stored),
+            _prints[b] ??= _fingerprint(b));
     for (final t in store.all) {
-      if (_sameSound(stored, store.bytesFor(t)) ||
-          _sameSound(stored, t.bytes)) {
-        return t;
-      }
+      if (same(store.bytesFor(t)) || same(t.bytes)) return t;
     }
-    final ampName = _peek(
-        stored,
-        () => isOn(Slot.amp)
-            ? effect(Slot.amp).name
-            : stored[3] & 0x40 == 0
-                ? 'other amp model'
-                : 'no amp model');
     return Tone(
         id: 'amp-$ch',
         title: 'Amp preset ${ch + 1}',
-        part: ampName,
+        part: _ampNameIn(stored),
         bytes: stored);
   }
 
@@ -581,7 +668,10 @@ class Amp extends ChangeNotifier with _Connection {
 
   bool _sameSound(List<int> a, List<int> b) {
     if (listEquals(a, b)) return true;
-    final x = _fingerprint(a), y = _fingerprint(b);
+    return _alike(_fingerprint(a), _fingerprint(b));
+  }
+
+  static bool _alike(List<int> x, List<int> y) {
     if (x.length != y.length) return false;
     for (int i = 0; i < x.length; i++) {
       if ((x[i] - y[i]).abs() > 1) return false;
@@ -654,6 +744,7 @@ class Amp extends ChangeNotifier with _Connection {
       final stored = _storedBytes(ch);
       if (stored == null) continue;
       _onAmp[ch] = stored;
+      _forget();
       _bytes = bytes;
       _preset.setupPresetFromNuxDataArray(bytes);
       return _sameSound(stored, bytes)
@@ -684,6 +775,7 @@ class Amp extends ChangeNotifier with _Connection {
     _onLost();
     _control.incomingFilter = null;
     _control.removeListener(_onControlChanged);
+    store.removeListener(_forget);
     _stopListening();
     super.dispose();
   }

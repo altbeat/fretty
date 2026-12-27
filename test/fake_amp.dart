@@ -55,6 +55,7 @@ class FakeAmp extends BLEController {
     b[84] = 50;
     return b;
   });
+  late List<List<int>> factory = [for (final p in stored) List.of(p)];
   late List<int> live = List.of(stored[0]);
   int channel = 0;
   int? activeMask;
@@ -191,6 +192,10 @@ class FakeAmp extends BLEController {
       case 0x09:
         _say([..._head, 0x09, 0, d[8], ...List.filled(14, 0), ..._tail]);
       case 0x75:
+        if (d[8] == 50) {
+          stored = [for (final p in factory) List.of(p)];
+          live = List.of(stored[channel]);
+        }
         if (d[8] == 48) stored[d[9]] = List.of(live); // save
     }
   }

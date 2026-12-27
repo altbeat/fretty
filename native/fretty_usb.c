@@ -183,6 +183,8 @@ typedef struct {
   int endpoint, packetSize, channels, sampleBytes, interval, inInterval, rate;
   int packets, inflight;
   double perPacket, owed;
+  double dryAt;  // when the blocks under way will have run out, in ms
+  int depth;  // blocks under way at once: fewer answer faster
   double outFrames;
   double inFrames, offset;
   int offsetKnown;
@@ -244,6 +246,103 @@ static void music_next(music *m, float *l, float *r) {
   m->at += 1 + (pull > .001 ? .001 : pull < -.001 ? -.001 : pull);
 }
 
+// ------------------------------------------------------------------------ loop
+
+// A looper pedal. Every sound frame that comes in has a number, and so has
+// every frame that goes out. One short test sound at the start tells how many
+// frames lie between the two ([lag]); after that the place in the loop follows
+// from the numbers alone, so layers can not drift apart.
+#define HIST 131072  // the last seconds, in and out, a power of two
+#define SEAM 480     // 10 ms, blends the end of a loop into its start
+#define PROBE 2048
+
+enum { LOOP_EMPTY, LOOP_REC, LOOP_PLAY, LOOP_DUB, LOOP_STOP };
+
+typedef struct {
+  atomic_int open;
+  int channels, sampleBytes, rate;
+  int64_t in, out;  // frames so far
+  double lastIn;    // when the latest came, in ms
+  float *hist, *said;
+  float *base, *layer;  // what is safe, and the latest layer on top
+  int64_t max, start, len, stopAt;
+  int state, hasLayer, layerOn;
+  float layerGain, playGain, dubGain, volume, match, leak;
+  int64_t lag, probeAt;
+  float probe[PROBE];
+  atomic_int slips;
+} looper;
+
+static double now_ms(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+
+static float glide(float v, float to, float step) {
+  return v < to ? (v + step > to ? to : v + step) : (v - step < to ? to : v - step);
+}
+
+static int64_t loop_place(const looper *l, int64_t in) {
+  int64_t p = (in - l->start) % l->len;
+  return p < 0 ? p + l->len : p;
+}
+
+// what the loop plays in the next outgoing frame
+static float loop_next(looper *l) {
+  int64_t o = l->out++;
+  float v = 0;
+  int sounding = l->state == LOOP_PLAY || l->state == LOOP_DUB;
+  if (l->len > 0 && (sounding || l->playGain > 0)) {
+    int64_t p = loop_place(l, o + l->lag);
+    l->playGain = glide(l->playGain, sounding, 1 / 240.f);
+    l->layerGain = glide(l->layerGain, l->layerOn, 1 / 240.f);
+    v = (l->base[p] + l->layer[p] * l->layerGain) * l->playGain * l->volume;
+  }
+  l->said[o & (HIST - 1)] = v;
+  v *= l->match;
+  float a = fabsf(v);
+  if (a > .8f) v = copysignf(.8f + .2f * tanhf((a - .8f) / .2f), v);
+  if (l->probeAt >= 0 && o >= l->probeAt && o < l->probeAt + PROBE)
+    v += l->probe[o - l->probeAt];
+  return v;
+}
+
+static void loop_layer(looper *l, int64_t i, float x) {
+  l->layer[loop_place(l, i)] += x;
+}
+
+static void loop_seam(looper *l, int64_t i, float x) {
+  int64_t k = i - l->stopAt;
+  float w = (float)k / SEAM;
+  l->base[k] = l->base[k] * w + x * (1 - w);
+}
+
+// the guitar's next frame; gives back guitar and loop together
+static float loop_take(looper *l, float x) {
+  int64_t i = l->in++;
+  float with = i - l->lag >= 0 && l->out - (i - l->lag) < HIST
+                   ? l->said[(i - l->lag) & (HIST - 1)] : 0;
+  x -= l->leak * with;
+  l->hist[i & (HIST - 1)] = x;
+  if (l->state == LOOP_REC || i < l->stopAt) {
+    int64_t k = i - l->start;
+    if (k >= 0 && k < l->max) l->base[k] = x;
+    if (l->state == LOOP_REC && k >= l->max - 1) {  // full: play what is there
+      l->len = l->max;
+      l->stopAt = i + 1;
+      l->state = LOOP_PLAY;
+    }
+  } else if (l->stopAt >= 0 && i < l->stopAt + SEAM) {
+    loop_seam(l, i, x);
+  }
+  if (l->state == LOOP_DUB || l->dubGain > 0) {
+    l->dubGain = glide(l->dubGain, l->state == LOOP_DUB, 1 / 240.f);
+    if (l->len > 0) loop_layer(l, i, x * l->dubGain);
+  }
+  return x + with;
+}
+
 static void put_sample(uint8_t *to, int bytes, float v) {
   if (v > .99999f) v = .99999f;
   if (v < -1) v = -1;
@@ -267,7 +366,30 @@ typedef struct {
   uint64_t in, out;  // under lock
   atomic_llong badPackets, dropped;
   music m;
+  looper l;
 } capture;
+
+// the loop hears each packet before anyone else, and adds itself to it
+static void loop_hear(capture *c, uint8_t *d, int n) {
+  looper *l = &c->l;
+  const int b = l->sampleBytes, ch = l->channels;
+  pthread_mutex_lock(&c->lock);
+  for (int f = 0; f + c->frame <= n; f += c->frame) {
+    float x[2] = {0, 0};
+    int32_t raw[2] = {0, 0};
+    for (int k = 0; k < ch && k < 2; k++) {
+      for (int q = 0; q < b; q++)
+        raw[k] |= (int32_t)((uint32_t)d[f + k * b + q] << (8 * (4 - b + q)));
+      x[k] = raw[k] / 2147483648.f;
+    }
+    float one = ch > 1 ? (x[0] + x[1]) / 2 : x[0];
+    float add = loop_take(l, one) - one;
+    if (l->leak == 0 && add != 0)
+      for (int k = 0; k < ch && k < 2; k++) put_sample(d + f + k * b, b, x[k] + add);
+  }
+  l->lastIn = now_ms();
+  pthread_mutex_unlock(&c->lock);
+}
 
 static void put(capture *c, const uint8_t *data, int n) {
   n -= n % c->frame;
@@ -320,10 +442,15 @@ static void take(capture *c, struct usbdevfs_urb *u) {
     if (u->iso_frame_desc[k].status == 0) {
       if (n > c->packetSize) n = c->packetSize;
       if (n > 0) c->lastGood = n;
+      if (c->l.open) loop_hear(c, (uint8_t *)u->buffer + k * c->packetSize, n);
       put(c, (uint8_t *)u->buffer + k * c->packetSize, n);
     } else {
       // keep the timing right with a moment of silence
       c->badPackets++;
+      if (c->l.open) {
+        memset((uint8_t *)u->buffer + k * c->packetSize, 0, c->lastGood);
+        loop_hear(c, (uint8_t *)u->buffer + k * c->packetSize, c->lastGood);
+      }
       put(c, NULL, c->lastGood);
     }
   }
@@ -350,6 +477,11 @@ static int submit_music(capture *c, int i) {
     for (int f = 0; f < n; f++) {
       float side[2];
       music_next(m, &side[0], &side[1]);
+      if (c->l.open) {
+        float v = loop_next(&c->l);
+        side[0] += v;
+        side[1] += v;
+      }
       for (int ch = 0; ch < m->channels; ch++, to += m->sampleBytes)
         put_sample(to, m->sampleBytes, m->channels == 1 ? (side[0] + side[1]) / 2
                                        : ch < 2         ? side[ch]
@@ -391,8 +523,9 @@ static void begin_music(capture *c) {
   m->owed = m->outFrames = m->inFrames = 0;
   m->offsetKnown = 0;
   m->running = 1;
-  for (int i = 0; i < OUT_URBS; i++)
+  for (int i = 0; i < m->depth; i++)
     if (submit_music(c, i) < 0) break;
+  m->dryAt = now_ms() + m->inflight * 1000.0 * m->packets * m->perPacket / m->rate + 20;
   if (!m->inflight) {
     m->running = 0;
     m->want = 0;
@@ -440,7 +573,23 @@ static void *run(void *arg) {
           c->dead = 1;
           break;
         }
-        if (m->want) submit_music(c, r - IS_MUSIC);
+        double t = now_ms(), late = t - m->dryAt;
+        if (m->want && late > 0) {
+          // everything had run out: step over the hole to stay in time
+          int64_t hole = (int64_t)(late * m->rate / 1000);
+          m->outFrames += hole;
+          pthread_mutex_lock(&c->lock);
+          c->l.out += hole;
+          c->l.slips++;
+          pthread_mutex_unlock(&c->lock);
+          m->dryAt = t;
+        } else if (late <= 0) {
+          m->dryAt = t + m->inflight * 1000.0 * m->packets * m->perPacket / m->rate;
+        }
+        if (m->want) {
+          submit_music(c, r - IS_MUSIC);
+          m->dryAt += 1000.0 * m->packets * m->perPacket / m->rate;
+        }
         else end_music(c);
         if (!m->inflight) m->running = 0;
         continue;
@@ -559,6 +708,7 @@ void fretty_stop(capture *c) {
       free(c->m.urb[i]);
     }
   free(c->m.store);
+  free(c->l.hist); free(c->l.said); free(c->l.base); free(c->l.layer);
   pthread_mutex_destroy(&c->lock);
   pthread_cond_destroy(&c->more);
   free(c->ring);
@@ -570,6 +720,7 @@ int fretty_music_start(capture *c, int endpoint, int packetSize, int channels,
                        int sampleBytes, int interval, int inInterval, int rate) {
   music *m = &c->m;
   if (m->want || m->running) return 0;
+  if (m->depth < 2 || m->depth > OUT_URBS) m->depth = OUT_URBS;
   if (channels < 1 || sampleBytes < 2 || sampleBytes > 4 || interval < 1 ||
       interval > 8 || inInterval < 1 || inInterval > 8 ||
       packetSize < channels * sampleBytes)
@@ -614,6 +765,244 @@ void fretty_music_write(capture *c, const int16_t *s, int frames, float gain) {
 void fretty_music_stop(capture *c) {
   c->m.want = 0;
   for (int i = 0; i < 100 && c->m.running && !c->dead; i++) usleep(4000);
+}
+
+// ---- the looper pedal, from the outside
+
+// Call before the music pipe opens, so that it opens as a short one.
+int fretty_loop_open(capture *c, int channels, int sampleBytes, int rate, int seconds) {
+  looper *l = &c->l;
+  if (l->open) return 1;
+  l->channels = channels;
+  l->sampleBytes = sampleBytes;
+  l->rate = rate;
+  l->max = (int64_t)rate * seconds;
+  l->hist = calloc(HIST, sizeof(float));
+  l->said = calloc(HIST, sizeof(float));
+  l->base = calloc(l->max, sizeof(float));
+  l->layer = calloc(l->max, sizeof(float));
+  if (!l->hist || !l->said || !l->base || !l->layer) {
+    free(l->hist); free(l->said); free(l->base); free(l->layer);
+    return 0;
+  }
+  l->in = l->out = 0;
+  l->start = l->len = 0;
+  l->stopAt = -1;
+  l->state = LOOP_EMPTY;
+  l->hasLayer = l->layerOn = 0;
+  l->layerGain = l->playGain = l->dubGain = 0;
+  l->volume = l->match = 1;
+  l->leak = 0;
+  l->lag = rate / 20;
+  l->probeAt = -1;
+  l->slips = 0;
+  if (!c->m.running) c->m.depth = 8;
+  // a soft hiss that fits nothing but itself
+  uint32_t r = 2463534242u;
+  float a = 0;
+  for (int k = 0; k < PROBE; k++) {
+    r ^= r << 13; r ^= r >> 17; r ^= r << 5;
+    a += .5f * ((r / 4294967296.f * 2 - 1) - a);
+    l->probe[k] = .12f * a * (.5f - .5f * cosf(2 * (float)M_PI * k / PROBE));
+  }
+  l->lastIn = now_ms();
+  pthread_mutex_lock(&c->lock);
+  l->open = 1;
+  pthread_mutex_unlock(&c->lock);
+  return 1;
+}
+
+void fretty_loop_close(capture *c) {
+  looper *l = &c->l;
+  if (!l->open) return;
+  pthread_mutex_lock(&c->lock);
+  l->open = 0;
+  pthread_mutex_unlock(&c->lock);
+  usleep(30000);  // a packet may be half way through
+  pthread_mutex_lock(&c->lock);
+  free(l->hist); free(l->said); free(l->base); free(l->layer);
+  l->hist = l->said = l->base = l->layer = NULL;
+  c->m.depth = OUT_URBS;
+  pthread_mutex_unlock(&c->lock);
+}
+
+// Plays the test sound and looks for it in what comes back during the next
+// half second. With [first] it learns the lag and the level, otherwise whether
+// the loop leaks into the guitar's own signal. Gives the strength found, 0
+// when it was not there. Blocks for about 0.7 s.
+float fretty_loop_probe(capture *c, int first) {
+  looper *l = &c->l;
+  const int reach = l->rate * 2 / 5;
+  if (!l->open) return 0;
+  // the music pipe needs half a second to find its pace
+  for (int i = 0; i < 200 && !(c->m.running && c->m.offsetKnown) && !c->dead && l->open; i++)
+    usleep(10000);
+  if (!c->m.running || !c->m.offsetKnown) return 0;
+  pthread_mutex_lock(&c->lock);
+  int64_t at = l->probeAt = l->out + 64;
+  pthread_mutex_unlock(&c->lock);
+  for (int i = 0; i < 150 && l->in < at + reach + PROBE + l->rate / 5 && !c->dead && l->open; i++)
+    usleep(10000);
+  const int n = reach + PROBE;
+  float *x = malloc(n * sizeof(float));
+  if (!x) return 0;
+  // in and out begin their count at different moments, so look around too
+  int64_t from = first ? at - l->rate / 20 : at + l->lag - 8;
+  int lags = first ? reach : 17;
+  pthread_mutex_lock(&c->lock);
+  if (!l->open) {
+    pthread_mutex_unlock(&c->lock);
+    free(x);
+    return 0;
+  }
+  for (int k = 0; k < lags + PROBE; k++) {
+    int64_t i = from + k;
+    x[k] = i >= 0 && i < l->in && l->in - i < HIST ? l->hist[i & (HIST - 1)] : 0;
+  }
+  l->probeAt = -1;
+  pthread_mutex_unlock(&c->lock);
+  double own = 0, best = 0, sum = 0;
+  int where = 0;
+  for (int k = 0; k < PROBE; k++) own += l->probe[k] * l->probe[k];
+  for (int d = 0; d < lags; d++) {
+    float s = 0;
+    for (int k = 0; k < PROBE; k++) s += x[d + k] * l->probe[k];
+    double g = s / own;
+    sum += fabs(g);
+    if (fabs(g) > fabs(best)) best = g, where = d;
+  }
+  free(x);
+  if (first) {
+    if (fabs(best) < .02 || fabs(best) < 8 * sum / lags) return 0;
+    pthread_mutex_lock(&c->lock);
+    l->lag = from + where - at;
+    float m = 1 / (float)fabs(best);
+    l->match = m < .25f ? .25f : m > 4 ? 4 : m;
+    l->leak = 0;
+    pthread_mutex_unlock(&c->lock);
+  } else {
+    pthread_mutex_lock(&c->lock);
+    l->leak = fabs(best) * l->match > .1 ? (float)best * l->match : 0;
+    pthread_mutex_unlock(&c->lock);
+  }
+  return (float)best;
+}
+
+// The big button. [age] is how long ago it was touched, in ms.
+void fretty_loop_tap(capture *c, double age) {
+  looper *l = &c->l;
+  if (!l->open) return;
+  pthread_mutex_lock(&c->lock);
+  double since = now_ms() - l->lastIn;
+  if (since > 25) since = 25;
+  int64_t i = l->in + (int64_t)((since - age) * l->rate / 1000);
+  if (i < l->in - HIST / 2) i = l->in - HIST / 2;
+  if (i < 0) i = 0;
+  switch (l->state) {
+    case LOOP_EMPTY:
+      l->start = i;
+      l->len = 0;
+      l->stopAt = -1;
+      l->playGain = l->dubGain = 0;
+      for (int64_t k = i; k < l->in; k++) l->base[k - i] = l->hist[k & (HIST - 1)];
+      l->state = LOOP_REC;
+      break;
+    case LOOP_REC:
+      if (i - l->start < l->rate * 3 / 10) break;  // a double touch
+      l->len = i - l->start;
+      l->stopAt = i;
+      for (int64_t k = i; k < l->in && k < i + SEAM; k++)
+        loop_seam(l, k, l->hist[k & (HIST - 1)]);
+      l->state = LOOP_PLAY;
+      break;
+    case LOOP_PLAY:
+      if (l->hasLayer && l->layerOn)
+        for (int64_t k = 0; k < l->len; k++) l->base[k] += l->layer[k];
+      memset(l->layer, 0, l->len * sizeof(float));
+      l->hasLayer = l->layerOn = 1;
+      l->layerGain = 1;
+      for (int64_t k = i; k < l->in; k++) loop_layer(l, k, l->hist[k & (HIST - 1)]);
+      l->dubGain = i < l->in;
+      l->state = LOOP_DUB;
+      break;
+    case LOOP_DUB:
+      l->state = LOOP_PLAY;
+      break;
+    case LOOP_STOP:
+      l->start = l->out + l->lag;
+      l->stopAt = -1;
+      l->state = LOOP_PLAY;
+      break;
+  }
+  pthread_mutex_unlock(&c->lock);
+}
+
+void fretty_loop_stop(capture *c) {
+  looper *l = &c->l;
+  if (!l->open) return;
+  pthread_mutex_lock(&c->lock);
+  if (l->state == LOOP_REC) {
+    if (l->in - l->start < l->rate * 3 / 10) {
+      l->state = LOOP_EMPTY;
+      l->len = 0;
+    } else {
+      l->len = l->in - l->start;
+      l->stopAt = l->in;
+      l->state = LOOP_STOP;
+    }
+  } else if (l->state != LOOP_EMPTY) {
+    l->state = LOOP_STOP;
+  }
+  pthread_mutex_unlock(&c->lock);
+}
+
+// takes the latest layer away, or brings it back
+void fretty_loop_undo(capture *c) {
+  looper *l = &c->l;
+  if (!l->open) return;
+  pthread_mutex_lock(&c->lock);
+  if (l->hasLayer) {
+    if (l->state == LOOP_DUB) {
+      l->state = LOOP_PLAY;
+      l->dubGain = 0;
+    }
+    l->layerOn = !l->layerOn;
+  }
+  pthread_mutex_unlock(&c->lock);
+}
+
+void fretty_loop_clear(capture *c) {
+  looper *l = &c->l;
+  if (!l->open) return;
+  pthread_mutex_lock(&c->lock);
+  l->state = LOOP_EMPTY;
+  l->len = 0;
+  l->stopAt = -1;
+  l->hasLayer = l->layerOn = 0;
+  l->playGain = l->dubGain = 0;
+  pthread_mutex_unlock(&c->lock);
+}
+
+void fretty_loop_volume(capture *c, float v) {
+  if (c->l.open) c->l.volume = v < 0 ? 0 : v > 2 ? 2 : v;
+}
+
+// state, place ms, length ms, has a layer, layer on, lag frames, holes
+void fretty_loop_info(capture *c, int *v) {
+  looper *l = &c->l;
+  memset(v, 0, 7 * sizeof *v);
+  if (!l->open) return;
+  pthread_mutex_lock(&c->lock);
+  int64_t at = l->state == LOOP_REC ? l->in - l->start
+               : l->state == LOOP_PLAY || l->state == LOOP_DUB ? loop_place(l, l->in) : 0;
+  v[0] = l->state;
+  v[1] = (int)(at * 1000 / l->rate);
+  v[2] = (int)(l->len * 1000 / l->rate);
+  v[3] = l->hasLayer;
+  v[4] = l->layerOn;
+  v[5] = (int)l->lag;
+  v[6] = l->slips;
+  pthread_mutex_unlock(&c->lock);
 }
 
 // Hands an interface back to Android's own driver.
@@ -686,6 +1075,39 @@ JNI(void, musicWrite)(JNIEnv *env, jclass k, jlong h, jshortArray s, jint frames
 
 JNI(void, musicStop)(JNIEnv *env, jclass k, jlong h) {
   fretty_music_stop((capture *)(intptr_t)h);
+}
+
+JNI(jboolean, loopOpen)(JNIEnv *env, jclass k, jlong h, jint channels, jint bytes,
+                        jint rate, jint seconds) {
+  return (jboolean)fretty_loop_open((capture *)(intptr_t)h, channels, bytes, rate, seconds);
+}
+JNI(void, loopClose)(JNIEnv *env, jclass k, jlong h) {
+  fretty_loop_close((capture *)(intptr_t)h);
+}
+JNI(jfloat, loopProbe)(JNIEnv *env, jclass k, jlong h, jboolean first) {
+  return fretty_loop_probe((capture *)(intptr_t)h, first);
+}
+JNI(void, loopTap)(JNIEnv *env, jclass k, jlong h, jdouble age) {
+  fretty_loop_tap((capture *)(intptr_t)h, age);
+}
+JNI(void, loopStop)(JNIEnv *env, jclass k, jlong h) {
+  fretty_loop_stop((capture *)(intptr_t)h);
+}
+JNI(void, loopUndo)(JNIEnv *env, jclass k, jlong h) {
+  fretty_loop_undo((capture *)(intptr_t)h);
+}
+JNI(void, loopClear)(JNIEnv *env, jclass k, jlong h) {
+  fretty_loop_clear((capture *)(intptr_t)h);
+}
+JNI(void, loopVolume)(JNIEnv *env, jclass k, jlong h, jfloat v) {
+  fretty_loop_volume((capture *)(intptr_t)h, v);
+}
+JNI(jintArray, loopInfo)(JNIEnv *env, jclass k, jlong h) {
+  jint v[7];
+  fretty_loop_info((capture *)(intptr_t)h, v);
+  jintArray out = (*env)->NewIntArray(env, 7);
+  if (out) (*env)->SetIntArrayRegion(env, out, 0, 7, v);
+  return out;
 }
 
 JNI(jint, giveBack)(JNIEnv *env, jclass k, jint fd, jint iface) {

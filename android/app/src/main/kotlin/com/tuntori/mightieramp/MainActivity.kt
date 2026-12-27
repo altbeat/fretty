@@ -57,6 +57,8 @@ class MainActivity: FlutterActivity() {
         "musicProblem" to MusicFeed.problem,
         "musicHeard" to MusicFeed.heard,
         "musicPossible" to MusicFeed.possible,
+        "loop" to LoopPedal.state.name,
+        "loopProblem" to LoopPedal.problem,
         "last" to Recorder.last,
         "saved" to Recorder.saved,
         "playing" to Recordings.playing,
@@ -71,9 +73,18 @@ class MainActivity: FlutterActivity() {
         Recorder.onLevel = { level, ms ->
             channel.invokeMethod("level", mapOf("level" to level, "ms" to ms))
         }
+        LoopPedal.onLoop = { channel.invokeMethod("loop", it) }
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "state" -> {}
+                "loopOpen" -> LoopPedal.open()
+                "loopCheck" -> LoopPedal.check()
+                "loopTap" -> LoopPedal.tap((call.arguments as Number).toLong())
+                "loopStop" -> LoopPedal.stop()
+                "loopUndo" -> LoopPedal.undo()
+                "loopClear" -> LoopPedal.clear()
+                "loopVolume" -> LoopPedal.volume((call.arguments as Double).toFloat())
+                "loopClose" -> LoopPedal.close()
                 "arm" -> Recorder.arm()
                 "close" -> Recorder.close()
                 "record" -> Recorder.record()
@@ -104,6 +115,7 @@ class MainActivity: FlutterActivity() {
         // the recorder goes on without the screen
         Recorder.onState = null
         Recorder.onLevel = null
+        LoopPedal.onLoop = null
         Recordings.onPlaying = null
         super.cleanUpFlutterEngine(flutterEngine)
     }

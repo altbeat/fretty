@@ -55,6 +55,8 @@ object MusicFeed {
         private set
 
     val on get() = state == State.CHECKING || state == State.ON
+    /** Holds the way to the amp right now. */
+    val busy get() = record != null
     val possible get() = Build.VERSION.SDK_INT >= 29
 
     private val audio get() = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager

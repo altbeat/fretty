@@ -8,6 +8,24 @@ enum MusicState { off, asking, checking, on, failed }
 
 enum RecorderState { off, noAmp, asking, denied, ready, recording, failed }
 
+enum LoopSetup { off, measuring, measured, checking, ready, failed }
+
+enum LoopState { empty, recording, playing, adding, stopped }
+
+/// Where the loop stands.
+@immutable
+class Loop {
+  final LoopState state;
+  final int place, length; // ms
+  final bool hasLayer, layerOn;
+  const Loop(
+      [this.state = LoopState.empty,
+      this.place = 0,
+      this.length = 0,
+      this.hasLayer = false,
+      this.layerOn = false]);
+}
+
 class Recording {
   final String id;
   final String name;
@@ -36,6 +54,14 @@ class Recorder extends ChangeNotifier {
   bool musicPossible = true;
   bool get musicOn => music == MusicState.on || music == MusicState.checking;
 
+  LoopSetup loopSetup = LoopSetup.off;
+  String loopProblem = '';
+  bool get loopOn =>
+      loopSetup != LoopSetup.off && loopSetup != LoopSetup.failed;
+
+  /// Changes many times a second.
+  final ValueNotifier<Loop> loop = ValueNotifier(const Loop());
+
   /// How the latest recording measured.
   String last = '';
   bool canShare = true;
@@ -54,6 +80,11 @@ class Recorder extends ChangeNotifier {
 
   Future<dynamic> _onCall(MethodCall call) async {
     if (call.method == 'state') _read(call.arguments as Map);
+    if (call.method == 'loop') {
+      final v = (call.arguments as List).cast<int>();
+      loop.value =
+          Loop(LoopState.values[v[0]], v[1], v[2], v[3] != 0, v[4] != 0);
+    }
     if (call.method == 'level') {
       final m = call.arguments as Map;
       meter.value = meter.value.add((m['level'] as num).toDouble(),
@@ -84,6 +115,16 @@ class Recorder extends ChangeNotifier {
     musicProblem = m['musicProblem'] as String? ?? '';
     musicHeard = m['musicHeard'] as bool? ?? false;
     musicPossible = m['musicPossible'] as bool? ?? true;
+    loopSetup = switch (m['loop']) {
+      'MEASURING' => LoopSetup.measuring,
+      'MEASURED' => LoopSetup.measured,
+      'CHECKING' => LoopSetup.checking,
+      'READY' => LoopSetup.ready,
+      'FAILED' => LoopSetup.failed,
+      _ => LoopSetup.off,
+    };
+    loopProblem = m['loopProblem'] as String? ?? '';
+    if (loopSetup != LoopSetup.ready) loop.value = const Loop();
     last = m['last'] as String? ?? '';
     canShare = m['canShare'] as bool? ?? true;
     playing = m['playing'] as String?;
@@ -158,6 +199,17 @@ class Recorder extends ChangeNotifier {
 
   Future<void> removeMusic() => _do('musicOff');
   Future<void> setMusicGain(double gain) => _do('musicGain', gain);
+
+  Future<void> loopOpen() => _do('loopOpen');
+  Future<void> loopCheck() => _do('loopCheck');
+
+  /// [at] is the time stamp of the touch itself.
+  Future<void> loopTap(Duration at) => _do('loopTap', at.inMilliseconds);
+  Future<void> loopStop() => _do('loopStop');
+  Future<void> loopUndo() => _do('loopUndo');
+  Future<void> loopClear() => _do('loopClear');
+  Future<void> loopVolume(double v) => _do('loopVolume', v);
+  Future<void> loopClose() => _do('loopClose');
 
   Future<void> delete(Recording r) async {
     await _do('delete', r.id);
