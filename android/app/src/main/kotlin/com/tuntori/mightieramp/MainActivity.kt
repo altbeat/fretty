@@ -84,6 +84,15 @@ class MainActivity: FlutterActivity() {
                 "bluetoothSettings" ->
                     startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
                 "toBack" -> moveTaskToBack(true)
+                "tone" -> {
+                    result.success(TestTone.start(applicationContext))
+                    return@setMethodCallHandler
+                }
+                "toneOff" -> TestTone.stop(applicationContext)
+                "listen" -> {
+                    Recorder.listen(call.arguments as Int) { result.success(it) }
+                    return@setMethodCallHandler
+                }
                 "developerSettings" -> openFirst(
                     android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
                     android.provider.Settings.ACTION_SETTINGS)

@@ -134,6 +134,27 @@ class Recorder extends ChangeNotifier {
   Future<void> chooseOutput() => _do('chooseOutput');
   Future<void> toBack() => _do('toBack');
 
+  /// Plays the test chord over Bluetooth. Returns what is in the way, if
+  /// anything.
+  Future<String> toneOn() async {
+    try {
+      return await _channel.invokeMethod<String>('tone') ?? '';
+    } on PlatformException catch (e) {
+      return e.message ?? 'The test sound could not be played.';
+    }
+  }
+
+  Future<void> toneOff() => _do('toneOff');
+
+  /// How strongly the chord comes back over USB, in dB. Null when not heard.
+  Future<double?> listen(int ms) async {
+    try {
+      return (await _channel.invokeMethod<num>('listen', ms))?.toDouble();
+    } on PlatformException {
+      return null;
+    }
+  }
+
   Future<void> delete(Recording r) async {
     await _do('delete', r.id);
     await refresh();

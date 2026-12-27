@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../amp.dart';
+import '../music_test.dart';
 import '../recorder.dart';
 import 'amp_sheet.dart';
 import 'laptop_view.dart';
@@ -109,7 +110,17 @@ class _RecordViewState extends State<RecordView> {
         ),
     };
     if (rec.armed && amp.connected && rec.musicOnAmp) {
-      return const _Check(ok: true, text: 'Guitar and phone music both record');
+      final proven = amp.store.usb.musicRecords;
+      return _Check(
+          ok: proven ?? false,
+          text: switch (proven) {
+            true => 'Guitar and phone music both record',
+            false => 'The amp leaves phone music out of the recording',
+            null => 'Test once that phone music is recorded too',
+          },
+          action: rec.isRecording ? null : 'Test',
+          onTap: () => showSheet(
+              context, (_) => MusicTestSheet(amp: amp, rec: rec)));
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -439,5 +450,74 @@ class _Step extends StatelessWidget {
               child: Text(text,
                   style: Look.body.copyWith(fontWeight: FontWeight.w500))),
         ]),
+      );
+}
+
+/// Plays a chord over Bluetooth and listens for it on the cable.
+class MusicTestSheet extends StatefulWidget {
+  const MusicTestSheet({super.key, required this.amp, required this.rec});
+  final Amp amp;
+  final Recorder rec;
+
+  @override
+  State<MusicTestSheet> createState() => _MusicTestSheetState();
+}
+
+class _MusicTestSheetState extends State<MusicTestSheet> {
+  late final _test = MusicTest(widget.amp, widget.rec);
+
+  @override
+  void dispose() {
+    _test.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: _test,
+        builder: (context, _) => SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(Look.side, 22, Look.side, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Test the music', style: Look.title),
+              const SizedBox(height: 6),
+              Text(
+                  _test.message.isNotEmpty
+                      ? _test.message
+                      : 'The amp plays a soft chord for a few seconds while '
+                          'Fretty finds the setting that records it. Don’t '
+                          'play the guitar meanwhile.',
+                  style: _test.message.isEmpty
+                      ? Look.note
+                      : Look.body.copyWith(
+                          color: _test.works == true
+                              ? Look.green
+                              : Look.accent)),
+              const SizedBox(height: 16),
+              if (_test.running)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: LinearProgressIndicator(
+                      minHeight: 6,
+                      value: (_test.step / _test.steps).clamp(0.0, 1.0),
+                      backgroundColor: Look.line),
+                )
+              else if (_test.works == true)
+                Block('Done',
+                    fill: Fill.black, onTap: () => Navigator.pop(context))
+              else
+                Block(_test.message.isEmpty ? 'Start' : 'Test again',
+                    fill: Fill.black, onTap: _test.run),
+              if (_test.report.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Text(_test.report.join('\n'),
+                    style: const TextStyle(
+                        fontSize: 13, height: 1.4, color: Look.soft)),
+              ],
+            ],
+          ),
+        ),
       );
 }

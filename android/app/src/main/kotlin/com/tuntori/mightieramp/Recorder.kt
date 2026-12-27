@@ -169,6 +169,59 @@ object Recorder {
         d.type == AudioDeviceInfo.TYPE_USB_DEVICE || d.type == 22 || // USB headset
             d.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
 
+    fun bluetoothOutput(): AudioDeviceInfo? {
+        if (Build.VERSION.SDK_INT < 23) return null
+        return audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { isBluetooth(it) }
+    }
+
+    private class Listening(val samples: FloatArray, val answer: (Double?) -> Unit) {
+        var filled = 0
+        var answered = false
+    }
+
+    @Volatile private var listening: Listening? = null
+
+    /** How strongly the test chord comes in over USB during the next [ms]. */
+    fun listen(ms: Int, answer: (Double?) -> Unit) {
+        if (state != State.READY) {
+            answer(null)
+            return
+        }
+        val l = Listening(FloatArray(nominalRate * ms / 1000), answer)
+        listening = l
+        main.postDelayed({ hand(l, null) }, ms + 2500L)
+    }
+
+    private fun hand(l: Listening, strength: Double?) {
+        if (l.answered) return
+        l.answered = true
+        if (listening === l) listening = null
+        l.answer(strength)
+    }
+
+    // on the reader thread
+    private fun feed(l: Listening, sound: ByteArray, length: Int, bits: Int) {
+        val size = bits / 8
+        val frame = size * 2
+        var at = 0
+        while (at + frame <= length && l.filled < l.samples.size) {
+            var sum = 0f
+            for (side in 0..1) {
+                val top = at + side * size + size - 1
+                val v = (sound[top].toInt() shl 8) or (sound[top - 1].toInt() and 255)
+                val fine = if (size == 3) (sound[top - 2].toInt() and 255) / 256f else 0f
+                sum += (v + fine) / 32768f
+            }
+            l.samples[l.filled++] = sum / 2
+            at += frame
+        }
+        if (l.filled == l.samples.size) {
+            listening = null
+            val strength = TestTone.strength(l.samples, nominalRate)
+            main.post { hand(l, strength) }
+        }
+    }
+
     /** A place where a recording can really be heard while the cable is in. */
     fun audibleOutput(): AudioDeviceInfo? {
         if (Build.VERSION.SDK_INT < 23) return null
@@ -338,6 +391,7 @@ object Recorder {
                 if (firstFrameAt == 0L) firstFrameAt = SystemClock.elapsedRealtime()
                 else framesSeen += n / frame
                 val length = convert.convert(raw, n, out)
+                listening?.let { feed(it, out, length, convert.bits) }
                 if (convert.peak > peak) peak = convert.peak
                 var ms = 0L
                 synchronized(writerLock) {
@@ -364,6 +418,7 @@ object Recorder {
 
     fun record() {
         if (state != State.READY) return
+        TestTone.stop(app)
         Recordings.stopPlaying()
         try {
             val stamp = SimpleDateFormat("yyyy-MM-dd HH-mm-ss", Locale.US).format(Date())

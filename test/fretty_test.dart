@@ -535,6 +535,42 @@ void main() {
         await settle(t);
         // tone and Bluetooth music together
         expect(fake.usbMode, 0x11);
+        expect(fake.usbMix, 50);
+        await t.tap(find.text('Test'));
+        await settle(t);
+        await shot(t, '${name}27_test');
+        // an amp that lets music through only at one mix
+        phone.hears = () =>
+            phone.toneOn && fake.usbMode == 0x11 && fake.usbMix == 25
+                ? -41.0
+                : -97.0;
+        await t.tap(find.text('Start'));
+        for (int i = 0; i < 12; i++) {
+          await settle(t);
+        }
+        expect(find.textContaining('It works'), findsOneWidget);
+        expect(phone.toneOn, false);
+        expect(store.usb.phoneMix, 25);
+        expect(fake.usbMix, 25);
+        await shot(t, '${name}28_test_done');
+        await t.tap(find.text('Done'));
+        await settle(t);
+        expect(find.text('Guitar and phone music both record'), findsOneWidget);
+        if (name.isEmpty) {
+          // and one that never does
+          phone.hears = () => -97.0;
+          await t.tap(find.text('Test'));
+          await settle(t);
+          await t.tap(find.text('Start'));
+          for (int i = 0; i < 16; i++) {
+            await settle(t);
+          }
+          expect(find.textContaining('does not send'), findsOneWidget);
+          expect([fake.usbMode, fake.usbMix], [0x11, 50]);
+          await shot(t, '29_test_failed');
+          await t.tapAt(const Offset(180, 10));
+          await settle(t);
+        }
         expect(phone.calls, contains('label Lead'));
         await phone.play(.3, 40, recording: false);
         await settle(t);
@@ -679,6 +715,12 @@ class FakePhone {
           ? call.method
           : '${call.method} ${call.arguments}');
       if (call.method == 'list') return files;
+      if (call.method == 'tone') {
+        toneOn = true;
+        return '';
+      }
+      if (call.method == 'toneOff') toneOn = false;
+      if (call.method == 'listen') return hears();
       return state;
     });
     addTearDown(() => _messenger.setMockMethodCallHandler(_channel, null));
@@ -687,6 +729,8 @@ class FakePhone {
   final WidgetTester t;
   final List<String> calls = [];
   List<Map<String, Object>> files = [];
+  bool toneOn = false;
+  double Function() hears = () => -97;
   Map<String, Object?> state = {'state': 'NO_AMP', 'saved': 0};
 
   TestDefaultBinaryMessenger get _messenger =>

@@ -184,6 +184,23 @@ class Amp extends ChangeNotifier with _Connection {
       }
     }
     _sendUsbMode();
+    if (!on && connected) _usb.setUsbDryWetVol(store.usb.laptopShare ?? 0);
+    notifyListeners();
+  }
+
+  /// Sends a routing without keeping it, for the music test.
+  void tryUsb(int mode, int mix) {
+    if (!connected) return;
+    _usb.setUsbMode(mode);
+    _usb.setUsbDryWetVol(mix);
+  }
+
+  /// Keeps what the music test found out, and goes back to recording.
+  void keepMusicTest(bool works, int mix) {
+    store.setUsb((u) => u
+      ..musicRecords = works
+      ..phoneMix = mix);
+    _sendUsbMode();
     notifyListeners();
   }
 
@@ -221,7 +238,7 @@ class Amp extends ChangeNotifier with _Connection {
     if (!connected || speakerOnly) return;
     final u = store.usb;
     if (_forPhone) {
-      _usb.setUsbMode(0x11);
+      tryUsb(0x11, u.phoneMix);
       return;
     }
     _usb.setUsbMode(switch (u.mode) {
