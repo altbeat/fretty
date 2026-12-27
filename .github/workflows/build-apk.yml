@@ -43,6 +43,11 @@ jobs:
             -shared -fPIC -O2 -Wall -Wl,-z,max-page-size=16384 -Wl,--no-undefined \
             native/fretty_usb.c -o android/app/src/main/jniLibs/arm64-v8a/libfrettyusb.so
 
+      - name: Test the recording code on a plucked string
+        run: |
+          kotlinc android/app/src/main/kotlin/com/tuntori/mightieramp/Wav.kt native/WavTest.kt -include-runtime -d /tmp/w.jar
+          java -cp /tmp/w.jar com.tuntori.mightieramp.WavTestKt
+
       - name: Check the code and draw every screen
         run: |
           set -o pipefail

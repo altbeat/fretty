@@ -100,28 +100,12 @@ class WavWriter(val file: File, private val bits: Int, private var rate: Int) {
     }
 }
 
-/**
- * Turns whatever the amp sends into 16 bit stereo, which every phone, chat and
- * video app can play, and measures how loud it is.
- */
-class SampleConverter(
-    private val channels: Int, private val sampleBytes: Int, private val validBits: Int = 0
-) {
-    val bits = 16
+/** Turns whatever the amp sends into 16 or 24 bit stereo, and measures it. */
+class SampleConverter(private val channels: Int, private val sampleBytes: Int) {
+    val bits = if (sampleBytes == 2) 16 else 24
+    private val outBytes = bits / 8
     var peak = 0
         private set
-    private var noise = 0x2545F491
-    private var lowUsed = 0
-
-    // 24 bits in 32 belong at the top. Some devices put them at the bottom.
-    private val lowAligned get() = sampleBytes == 4 && validBits == 24 && lowUsed > 500
-
-    private fun random(): Int {
-        noise = noise xor (noise shl 13)
-        noise = noise xor (noise ushr 17)
-        noise = noise xor (noise shl 5)
-        return noise ushr 24
-    }
 
     fun convert(data: ByteArray, length: Int, out: ByteArray): Int {
         val frame = channels * sampleBytes
@@ -131,21 +115,11 @@ class SampleConverter(
         while (at + frame <= length) {
             for (side in 0..1) {
                 val s = at + min(side, channels - 1) * sampleBytes
-                val v: Int
-                if (sampleBytes == 2) {
-                    v = (data[s + 1].toInt() shl 8) or (data[s].toInt() and 255)
-                } else {
-                    if (sampleBytes == 4 && validBits == 24 && data[s].toInt() != 0) lowUsed++
-                    val hi = if (lowAligned) s + 2 else s + sampleBytes - 1
-                    val fine = (data[hi].toInt() shl 16) or
-                        ((data[hi - 1].toInt() and 255) shl 8) or (data[hi - 2].toInt() and 255)
-                    // a trace of noise keeps quiet, fading notes smooth in 16 bits
-                    val dithered = if (fine == 0) 0 else (fine + random() + random() - 127) shr 8
-                    v = max(-32768, min(32767, dithered))
-                }
-                out[to++] = v.toByte()
-                out[to++] = (v shr 8).toByte()
-                top = max(top, abs(v))
+                // the loudest bytes sit at the end of each sample
+                for (k in 0 until outBytes) out[to++] = data[s + sampleBytes - outBytes + k]
+                val high = (data[s + sampleBytes - 1].toInt() shl 8) or
+                    (data[s + sampleBytes - 2].toInt() and 255)
+                top = max(top, abs(high))
             }
             at += frame
         }

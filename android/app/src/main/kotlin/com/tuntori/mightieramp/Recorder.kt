@@ -230,8 +230,8 @@ object Recorder {
             val channels = f[5]; val sampleBytes = f[6]; val uac = f[9]
             var rate = f[8]
             details = "${d.productName ?: "USB audio"} " +
-                "(%04x:%04x) class %d, %d ch, %d bit, packet %d".format(
-                    d.vendorId, d.productId, uac, channels, f[7], packet)
+                "(%04x:%04x) class %d, %d ch, %d bit in %d, packet %d".format(
+                    d.vendorId, d.productId, uac, channels, f[7], sampleBytes * 8, packet)
 
             val all = (0 until d.interfaceCount).map { d.getInterface(it) }
             val sound = all.filter {
@@ -257,7 +257,7 @@ object Recorder {
             handle = UsbSound.start(c.fileDescriptor, endpoint, packet, frame, rate * frame)
             if (handle == 0L) throw IllegalStateException("no memory")
             details += ", $rate Hz"
-            startReading(SampleConverter(channels, sampleBytes, f[7]), frame)
+            startReading(SampleConverter(channels, sampleBytes), frame)
 
             wake = (app.getSystemService(Context.POWER_SERVICE) as PowerManager)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "fretty:recorder")
