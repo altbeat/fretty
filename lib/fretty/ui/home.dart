@@ -111,10 +111,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               Block(t.title,
                   fill: t.id == playing ? Fill.black : Fill.grey,
                   height: double.infinity,
+                  textSize: 15,
                   onTap: () => _open(t)),
             Block('Tuner',
                 fill: Fill.outline,
                 height: double.infinity,
+                  textSize: 15,
                 onTap: () => Navigator.of(context).push(MaterialPageRoute(
                     builder: (_) => TunerScreen(amp: amp)))),
           ],

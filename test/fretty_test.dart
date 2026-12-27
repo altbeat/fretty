@@ -86,6 +86,7 @@ void main() {
   Tone quick(String id) => store.byId(id)!;
 
   group('amp', () {
+    tearDown(end);
     Future<void> connect() async {
       await begin();
       await amp.start();
@@ -97,7 +98,6 @@ void main() {
       expect(amp.toneOnAmp(3)!.title, 'Amp preset 4');
       expect(amp.tone!.id, 'amp-0');
       expect(amp.read(Knob.gain).value, 30);
-      await end();
     });
 
     test('every tone arrives complete', () async {
@@ -108,7 +108,6 @@ void main() {
         expectSound(fake.live, t.bytes);
         expect(amp.isTweaked, false, reason: t.fullName);
       }
-      await end();
     });
 
     test('a tone picked before connecting is sent on connecting', () async {
@@ -120,7 +119,6 @@ void main() {
       await until(() => amp.connected);
       await wait(300);
       expectSound(fake.live, quick('metal').bytes);
-      await end();
     });
 
     test('the last position of a fast knob turn always arrives', () async {
@@ -140,7 +138,6 @@ void main() {
         expect(fake.live[27], 60 + round);
         expect(fake.live[84], 30 + round);
       }
-      await end();
     });
 
     test('delay, reverb and chorus switch on from zero and off at zero',
@@ -164,7 +161,6 @@ void main() {
       await wait(250);
       expectSound(fake.live, quick('clean').bytes);
       expect(amp.isTweaked, false);
-      await end();
     });
 
     test('phone in charge puts a bumped knob back', () async {
@@ -189,7 +185,6 @@ void main() {
       await wait(700);
       expect(fake.live[27], 80);
       expect(store.isTweaked(quick('crunch')), true);
-      await end();
     });
 
     test('saves to a preset, and follows the button on the amp', () async {
@@ -211,7 +206,6 @@ void main() {
       }
       expect(amp.tone!.id, 'purple-rain-solo');
       expect(amp.read(Knob.reverb).value, 60);
-      await end();
     });
 
     test('all seven quick tones', () async {
@@ -223,10 +217,10 @@ void main() {
         expectSound(fake.stored[i], store.quick[i].bytes);
         expect(amp.toneOnAmp(i)!.id, store.quick[i].id);
       }
+      await wait(50);
       expect(fake.activeMask, 127);
       expect(amp.tone!.id, 'clean');
       expect(amp.channel, 0);
-      await end();
     }, timeout: const Timeout(Duration(minutes: 1)));
 
     test('says so when the amp does not answer', () async {
@@ -236,7 +230,6 @@ void main() {
       fake.deaf = true;
       expect(await amp.putOnAmp(2), SaveResult.noAnswer);
       expect(amp.busy, false);
-      await end();
     });
 
     test('comes back after the amp was switched off', () async {
@@ -250,7 +243,6 @@ void main() {
       await until(() => amp.connected);
       await wait(300);
       expectSound(fake.live, quick('blues').bytes);
-      await end();
     });
 
     test('every effect in All settings can be chosen', () async {
@@ -267,7 +259,6 @@ void main() {
           expect(kept.every((b) => b >= 0 && b < 128), true);
         }
       }
-      await end();
     });
   });
 
@@ -347,6 +338,7 @@ void main() {
 
     Future<void> open(WidgetTester t, {bool on = true}) async {
       await t.runAsync(() => begin(on: on));
+      addTearDown(end);
       await t.runAsync(() async {
         await amp.start();
         if (on) {
@@ -361,7 +353,6 @@ void main() {
 
     Future<void> close(WidgetTester t) async {
       await t.pumpWidget(const SizedBox());
-      await t.runAsync(end);
       await t.pump(const Duration(seconds: 6));
     }
 
@@ -403,14 +394,8 @@ void main() {
         await t.drag(find.byType(ListView), const Offset(0, -900));
         await settle(t);
         await shot(t, '${name}6_settings_end');
-        await t.tap(find.byTooltip('Back').hitTestable(),
-            warnIfMissed: false);
+        await t.tap(find.byTooltip('Back'));
         await settle(t);
-        if (find.text('Put on amp').evaluate().isEmpty) {
-          final NavigatorState nav = t.state(find.byType(Navigator).first);
-          nav.pop();
-          await settle(t);
-        }
 
         await t.tap(find.text('Put on amp'));
         await settle(t);

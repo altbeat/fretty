@@ -46,7 +46,7 @@ class Look {
           activeTrackColor: accent,
           inactiveTrackColor: line,
           thumbColor: ink,
-          overlayColor: accent.withOpacity(.1),
+          overlayColor: accent.withValues(alpha: .1),
           trackHeight: 5),
       switchTheme: SwitchThemeData(
         thumbColor: const WidgetStatePropertyAll(Colors.white),
@@ -94,7 +94,8 @@ enum Fill { grey, black, orange, outline }
 /// The one button shape in the app.
 class Block extends StatelessWidget {
   const Block(this.label,
-      {super.key, this.onTap, this.fill = Fill.grey, this.height = 52});
+      {super.key, this.onTap, this.fill = Fill.grey, this.height = 52, this.textSize = 16});
+  final double textSize;
   final String label;
   final VoidCallback? onTap;
   final Fill fill;
@@ -132,13 +133,13 @@ class Block extends StatelessWidget {
             height: height,
             child: Center(
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(label,
                       maxLines: 1,
                       style: TextStyle(
-                          fontSize: 16,
+                          fontSize: textSize,
                           fontWeight: FontWeight.w600,
                           color: front)),
                 ),

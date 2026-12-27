@@ -195,7 +195,7 @@ class TonePage extends StatelessWidget {
 
   Widget _knobGrid(BuildContext context) => LayoutBuilder(
         builder: (context, box) {
-          final size = (box.maxWidth / 4 - 16).clamp(52.0, 84.0);
+          final size = (box.maxWidth / 4 - 8).clamp(56.0, 92.0);
           return Column(
             children: [
               for (final row in _knobs) ...[

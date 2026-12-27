@@ -19,27 +19,41 @@ class SettingsPage extends StatelessWidget {
             bottom: false,
             child: ListenableBuilder(
               listenable: amp,
-              builder: (context, _) => ListView(
-                padding: EdgeInsets.fromLTRB(Look.side, 4, Look.side,
-                    24 + MediaQuery.paddingOf(context).bottom),
+              builder: (context, _) => Column(
                 children: [
-                  Row(children: [
-                    Transform.translate(
-                      offset: const Offset(-12, 0),
-                      child: IconButton(
-                          tooltip: 'Back',
-                          onPressed: () => Navigator.of(context).pop(),
-                          icon:
-                              const Icon(Icons.arrow_back, color: Look.ink)),
+                  Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: Look.side),
+                    child: Row(children: [
+                      Transform.translate(
+                        offset: const Offset(-12, 0),
+                        child: IconButton(
+                            tooltip: 'Back',
+                            onPressed: () => Navigator.of(context).pop(),
+                            icon: const Icon(Icons.arrow_back,
+                                color: Look.ink)),
+                      ),
+                      Expanded(
+                        child: Text(amp.tone?.fullName ?? '',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Look.note),
+                      ),
+                      _OriginalButton(amp: amp),
+                    ]),
+                  ),
+                  Expanded(
+                    child: ListView(
+                      padding: EdgeInsets.fromLTRB(Look.side, 4, Look.side,
+                          24 + MediaQuery.paddingOf(context).bottom),
+                      children: [
+                        const Text('All settings', style: Look.title),
+                        const SizedBox(height: 6),
+                        for (int slot = 0; slot < Slot.names.length; slot++)
+                          _Block(amp: amp, slot: slot),
+                      ],
                     ),
-                    const Spacer(),
-                    _OriginalButton(amp: amp),
-                  ]),
-                  const Text('All settings', style: Look.title),
-                  Text(amp.tone?.fullName ?? '', style: Look.note),
-                  const SizedBox(height: 10),
-                  for (int slot = 0; slot < Slot.names.length; slot++)
-                    _Block(amp: amp, slot: slot),
+                  ),
                 ],
               ),
             ),
