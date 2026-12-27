@@ -667,7 +667,7 @@ void main() {
 
       final many = File('test/pack.txt').readAsStringSync();
       final had = store.songs.length;
-      final there = t.element(find.byType(HomePage));
+      final there = t.element(find.byType(Scaffold).first);
       pickAndSave(there, amp, many);
       await settle(t);
       await shot(t, '14_pack');
