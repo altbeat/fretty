@@ -629,11 +629,11 @@ int fretty_give_back(int fd, int iface) {
 #define JNI(ret, name) \
   JNIEXPORT ret JNICALL Java_com_tuntori_mightieramp_UsbSound_##name
 
-JNI(jintArray, findFormat)(JNIEnv *env, jclass k, jbyteArray raw, jboolean out) {
+JNI(jintArray, findFormat)(JNIEnv *env, jclass k, jbyteArray raw, jboolean toDevice) {
   jsize len = (*env)->GetArrayLength(env, raw);
   jbyte *d = (*env)->GetByteArrayElements(env, raw, NULL);
   usb_format f;
-  int ok = d && find_format((const uint8_t *)d, len, &f, out ? 1 : 0);
+  int ok = d && find_format((const uint8_t *)d, len, &f, toDevice ? 1 : 0);
   if (d) (*env)->ReleaseByteArrayElements(env, raw, d, JNI_ABORT);
   if (!ok) return NULL;
   jint v[13] = {f.iface,        f.alt,         f.endpoint, f.packetSize,
