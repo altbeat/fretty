@@ -13,11 +13,13 @@ import androidx.annotation.NonNull;
 
 import com.aeologic.adhoc.qr_utils.activity.QRScannerActivity;
 import com.aeologic.adhoc.qr_utils.utils.Utility;
+import com.google.zxing.BarcodeFormat;
 import com.google.zxing.BinaryBitmap;
+import com.google.zxing.DecodeHintType;
 import com.google.zxing.LuminanceSource;
 import com.google.zxing.MultiFormatReader;
-import com.google.zxing.Reader;
 import com.google.zxing.RGBLuminanceSource;
+import com.google.zxing.common.GlobalHistogramBinarizer;
 import com.google.zxing.common.HybridBinarizer;
 import com.karumi.dexter.Dexter;
 import com.karumi.dexter.MultiplePermissionsReport;
@@ -26,7 +28,10 @@ import com.karumi.dexter.listener.PermissionRequest;
 import com.karumi.dexter.listener.multi.MultiplePermissionsListener;
 
 import java.io.ByteArrayOutputStream;
+import java.util.Collections;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 
 import io.flutter.embedding.engine.plugins.activity.ActivityAware;
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding;
@@ -125,20 +130,39 @@ public class QrUtilsPlugin implements FlutterPlugin, MethodCallHandler, Activity
     }
 
     private String scanQRImage(byte[] data) {
-        Bitmap bMap = BitmapFactory.decodeByteArray(data, 0, data.length);
-        String contents = null;
-        int[] intArray = new int[bMap.getWidth() * bMap.getHeight()];
-        bMap.getPixels(intArray, 0, bMap.getWidth(), 0, 0, bMap.getWidth(), bMap.getHeight());
-        LuminanceSource source = new RGBLuminanceSource(bMap.getWidth(), bMap.getHeight(), intArray);
-        BinaryBitmap bitmap = new BinaryBitmap(new HybridBinarizer(source));
-        Reader reader = new MultiFormatReader();
-        try {
-            com.google.zxing.Result result = reader.decode(bitmap);
-            contents = result.getText();
-        } catch (Exception e) {
-            Log.e(TAG, "Error decoding QR code", e);
+        Bitmap original = BitmapFactory.decodeByteArray(data, 0, data.length);
+        if (original == null) return null;
+        // the size that reads best depends on the picture, so try a few
+        for (int target : new int[]{0, 1000, 600, 1600}) {
+            Bitmap bMap = original;
+            int longest = Math.max(original.getWidth(), original.getHeight());
+            if (target == 0 && longest > 2400) continue;
+            if (target != 0) {
+                if (target == longest) continue;
+                float f = (float) target / longest;
+                bMap = Bitmap.createScaledBitmap(original, Math.max(1, Math.round(original.getWidth() * f)),
+                        Math.max(1, Math.round(original.getHeight() * f)), true);
+            }
+            int w = bMap.getWidth(), h = bMap.getHeight();
+            int[] pixels = new int[w * h];
+            bMap.getPixels(pixels, 0, w, 0, 0, w, h);
+            LuminanceSource source = new RGBLuminanceSource(w, h, pixels);
+            String found = decode(new BinaryBitmap(new HybridBinarizer(source)));
+            if (found == null) found = decode(new BinaryBitmap(new GlobalHistogramBinarizer(source)));
+            if (found != null) return found;
         }
-        return contents;
+        return null;
+    }
+
+    private String decode(BinaryBitmap bitmap) {
+        Map<DecodeHintType, Object> hints = new EnumMap<>(DecodeHintType.class);
+        hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
+        hints.put(DecodeHintType.POSSIBLE_FORMATS, Collections.singletonList(BarcodeFormat.QR_CODE));
+        try {
+            return new MultiFormatReader().decode(bitmap, hints).getText();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private void generateQR(final String content) {

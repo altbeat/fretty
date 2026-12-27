@@ -697,7 +697,8 @@ class PlugProCommunication extends DeviceCommunication {
   }
 
   void _handleVolumeData(int vol) {
-    (device.presets[device.selectedChannel] as PlugProPreset).setVolumeRaw(vol);
+    device.presets[device.selectedChannel]
+        .setVolume(device.decibelFormatter!.midi7BitToValue(vol), false);
     device.deviceControl.forceNotifyListeners();
   }
 

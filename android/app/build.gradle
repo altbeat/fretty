@@ -51,7 +51,7 @@ android {
     }
 
     defaultConfig {
-        applicationId "com.altbeat.amptones"
+        applicationId "com.altbeat.fretty"
         minSdkVersion flutter.minSdkVersion
         targetSdkVersion 34
         versionCode flutterVersionCode.toInteger()

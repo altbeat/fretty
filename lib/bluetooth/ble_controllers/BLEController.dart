@@ -118,18 +118,18 @@ abstract class BLEController {
   StreamSubscription<List<int>> registerDataListener(
       Function(List<int>) listener);
 
-  void sendData(List<int> data) {
-    var queueLength = dataQueue.length;
+  bool _sending = false;
 
+  void sendData(List<int> data) {
     if (data[2] == MidiMessageValues.controlChange && dataQueue.isNotEmpty) {
-      //check if another CC message with the same code is in the queue and remove it
+      //only the newest value of a control matters, drop the waiting older one
       dataQueue.removeWhere((element) =>
           element[2] == MidiMessageValues.controlChange &&
           element[3] == data[3]);
     }
 
     dataQueue.addLast(data);
-    if (queueLength == 0) _queueSender();
+    if (!_sending) _queueSender();
   }
 
   void clearDataQueue() {
@@ -139,7 +139,7 @@ abstract class BLEController {
   VoidCallback? _onQueueEmpty;
 
   void onDataQueueEmpty(VoidCallback onQueueEmpty) {
-    if (dataQueue.isEmpty) {
+    if (dataQueue.isEmpty && !_sending) {
       onQueueEmpty.call();
     } else {
       _onQueueEmpty = onQueueEmpty;
@@ -148,75 +148,45 @@ abstract class BLEController {
 
   void dispose();
 
+  //A message leaves the queue before it is written. It used to stay there until
+  //the write finished, so a newer message arriving meanwhile could be removed
+  //in its place and never reach the amp.
   void _queueSender() async {
-    //Stopwatch stopwatch = Stopwatch()..start();
-    //List<int> currentData = List<int>();
-    bool noResponse = true;
-    while (dataQueue.isNotEmpty) {
-      if (connectedDevice == null) {
-        dataQueue.clear();
-        break;
-      }
-      try {
-        if (isWriteReady) {
-          var data = dataQueue.first;
-
-          //try to combine CC messages in single running message
-          //default MTU 23 bytes per packet (maybe 20???)
-          /*int elementsCount = 0;
-          if ((data[2] == MidiMessageValues.controlChange ||
-                  data[2] == MidiMessageValues.programChange) &&
-              dataQueue.length > 1) {
-            for (var element in dataQueue) {
-              if (element[2] == MidiMessageValues.controlChange ||
-                  element[2] == MidiMessageValues.programChange) {
-                elementsCount++;
-                if (elementsCount == 2) break;
-              } else {
-                break;
-              }
-            }
-            List<int> dataPacket = [data[0], data[1], data[2]];
-            for (int i = 0; i < elementsCount; i++) {
-              var dataElement = dataQueue.elementAt(i);
-              dataPacket.add(dataElement[3]);
-              dataPacket.add(dataElement[4]);
-            }
-            await writeToCharacteristic(dataPacket);
-            print("Combined: ${dataPacket.toString()}");
-            for (int i = 0; i < elementsCount; i++) {
-              dataQueue.removeFirst();
-            }
-          } else {*/
-          //any other message
-          if (Platform.isAndroid &&
-              data[2] == MidiMessageValues.sysExStart &&
-              data[6] == SyxMsg.kSYX_MODULELINK) {
-            noResponse = false;
-            await Future.delayed(const Duration(milliseconds: 100));
-          }
-          await writeToCharacteristic(data, noResponse);
-          if (Platform.isAndroid) {
-            await Future.delayed(const Duration(milliseconds: 10));
-          }
-          noResponse = true;
-          dataQueue.removeFirst();
-          //}
-        } else {
+    _sending = true;
+    try {
+      while (dataQueue.isNotEmpty) {
+        if (connectedDevice == null || !isWriteReady) {
           dataQueue.clear();
+          break;
         }
-      } catch (e) {
-        debugPrint(e.toString());
-
-        //noResponse = false;
-        //await Future.delayed(const Duration(milliseconds: 50));
+        final data = dataQueue.removeFirst();
+        bool noResponse = true;
+        if (Platform.isAndroid &&
+            data[2] == MidiMessageValues.sysExStart &&
+            data[6] == SyxMsg.kSYX_MODULELINK) {
+          noResponse = false;
+          await Future.delayed(const Duration(milliseconds: 100));
+        }
+        for (int attempt = 0; attempt < 10; attempt++) {
+          if (connectedDevice == null || !isWriteReady) break;
+          try {
+            await writeToCharacteristic(data, noResponse);
+            break;
+          } catch (e) {
+            debugPrint(e.toString());
+            await Future.delayed(const Duration(milliseconds: 20));
+          }
+        }
+        if (Platform.isAndroid) {
+          await Future.delayed(const Duration(milliseconds: 10));
+        }
       }
+    } finally {
+      _sending = false;
     }
-    _onQueueEmpty?.call();
+    final callback = _onQueueEmpty;
     _onQueueEmpty = null;
-    // if (kDebugMode) {
-    //   Settings.print('sending executed in ${stopwatch.elapsed.inMilliseconds}');
-    // }
+    callback?.call();
   }
 
   @protected

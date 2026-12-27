@@ -31,19 +31,36 @@ jobs:
           channel: stable
           cache: true
 
+      - run: flutter pub get
+
+      - name: Check the code and draw every screen
+        run: |
+          set -o pipefail
+          flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings lib/fretty lib/main.dart test 2>&1 | tee checks.txt
+          flutter test --no-pub --update-goldens test/fretty_test.dart 2>&1 | tee -a checks.txt
+
+      - name: Keep the check results
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip -qr screens.zip test/shots test/failures checks.txt || true
+          gh release view checks >/dev/null 2>&1 || gh release create checks --prerelease \
+            --title "Checks (nothing to install here)" --notes "Pictures of the screens from the latest test run."
+          gh release upload checks screens.zip --clobber
+
+      # The secret holds password:keystore, the keystore in base64
       - name: Signing key
         env:
-          KEYSTORE: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYPASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
         run: |
-          if [ -n "$KEYSTORE" ]; then
-            echo "$KEYSTORE" | base64 -d > android/app/upload.jks
-            printf 'storeFile=upload.jks\nstorePassword=%s\nkeyAlias=upload\nkeyPassword=%s\n' "$KEYPASS" "$KEYPASS" > android/key.properties
+          if [ -n "$SIGNING_KEY" ]; then
+            echo "${SIGNING_KEY#*:}" | base64 -d > android/app/upload.jks
+            P="${SIGNING_KEY%%:*}"
+            printf 'storeFile=upload.jks\nstorePassword=%s\nkeyAlias=upload\nkeyPassword=%s\n' "$P" "$P" > android/key.properties
           else
-            echo "::warning::No signing key set. Each build has to be uninstalled before the next one installs."
+            echo "::warning::No signing key set. This build is signed with a throwaway key."
           fi
-
-      - run: flutter pub get
 
       - run: flutter build apk --release --target-platform android-arm64 --build-number ${{ github.run_number }}
 
@@ -51,6 +68,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp build/app/outputs/flutter-apk/app-release.apk amp-tones-${{ github.run_number }}.apk
-          gh release create "build-${{ github.run_number }}" "amp-tones-${{ github.run_number }}.apk" \
-            --target "$GITHUB_SHA" --prerelease --title "Test build ${{ github.run_number }}" --notes "Android app for arm64 phones."
+          cp build/app/outputs/flutter-apk/app-release.apk fretty-${{ github.run_number }}.apk
+          gh release create "build-${{ github.run_number }}" "fretty-${{ github.run_number }}.apk" \
+            --target "$GITHUB_SHA" --prerelease --title "Fretty build ${{ github.run_number }}" --notes "Android app for arm64 phones."

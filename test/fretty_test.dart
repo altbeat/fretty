@@ -1,0 +1,490 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mighty_plug_manager/bluetooth/bleMidiHandler.dart';
+import 'package:mighty_plug_manager/fretty/amp.dart';
+import 'package:mighty_plug_manager/fretty/app.dart';
+import 'package:mighty_plug_manager/fretty/tone.dart';
+import 'package:mighty_plug_manager/fretty/ui/add_song.dart';
+import 'package:mighty_plug_manager/fretty/ui/knob.dart';
+
+import 'fake_amp.dart';
+
+Future<void> wait(int ms) => Future.delayed(Duration(milliseconds: ms));
+
+Future<void> until(bool Function() ok, {int ms = 8000}) async {
+  for (int i = 0; i < ms ~/ 10; i++) {
+    if (ok()) return;
+    await wait(10);
+  }
+  fail('waited too long');
+}
+
+/// The amp's live sound must equal [bytes] wherever the tone uses it.
+void expectSound(List<int> live, List<int> bytes) {
+  for (final head in [2, 3, 5, 6, 7, 8, 9]) {
+    expect(live[head], bytes[head], reason: 'block $head');
+  }
+  const ranges = {
+    3: [27, 28, 29, 30, 31],
+    5: [49, 50],
+    7: [61, 62, 63],
+    8: [70, 71],
+    9: [78, 79, 80],
+    6: [54, 55, 56],
+    2: [20, 21]
+  };
+  ranges.forEach((head, params) {
+    if (bytes[head] & 0x40 != 0) return;
+    for (final p in params) {
+      expect(live[p], closeTo(bytes[p], 1), reason: 'setting $p');
+    }
+  });
+  expect(live[84], bytes[84], reason: 'level');
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late FakeAmp fake;
+  late ToneStore store;
+  late Amp amp;
+
+  setUpAll(() async {
+    BLEMidiHandler.instance().bleController = FakeAmp();
+    for (final w in [400, 500, 600, 700]) {
+      final l = FontLoader('Hanken')
+        ..addFont(rootBundle.load('assets/fretty/Hanken-$w.ttf'));
+      await l.load();
+    }
+    await (FontLoader('MaterialIcons')
+          ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf')))
+        .load();
+  });
+
+  Future<void> begin({bool on = true}) async {
+    fake = BLEMidiHandler.instance().bleController as FakeAmp;
+    fake
+      ..stored = FakeAmp().stored
+      ..channel = 0
+      ..switchedOn = on
+      ..deaf = false
+      ..activeMask = null
+      ..lag = const Duration(milliseconds: 1);
+    store = ToneStore(null);
+    amp = Amp(store);
+  }
+
+  Future<void> end() async {
+    amp.disconnect();
+    await wait(30);
+    amp.dispose();
+  }
+
+  Tone quick(String id) => store.byId(id)!;
+
+  group('amp', () {
+    Future<void> connect() async {
+      await begin();
+      await amp.start();
+      await until(() => amp.connected);
+    }
+
+    test('connects and reads the seven presets', () async {
+      await connect();
+      expect(amp.toneOnAmp(3)!.title, 'Amp preset 4');
+      expect(amp.tone!.id, 'amp-0');
+      expect(amp.read(Knob.gain).value, 30);
+      await end();
+    });
+
+    test('every tone arrives complete', () async {
+      await connect();
+      for (final t in store.all) {
+        amp.play(t);
+        await wait(250);
+        expectSound(fake.live, t.bytes);
+        expect(amp.isTweaked, false, reason: t.fullName);
+      }
+      await end();
+    });
+
+    test('a tone picked before connecting is sent on connecting', () async {
+      await begin(on: false);
+      amp.play(quick('metal'));
+      await amp.start();
+      await until(() => amp.status == AmpStatus.notFound);
+      fake.switchedOn = true;
+      await until(() => amp.connected);
+      await wait(300);
+      expectSound(fake.live, quick('metal').bytes);
+      await end();
+    });
+
+    test('the last position of a fast knob turn always arrives', () async {
+      await connect();
+      amp.play(quick('clean'));
+      await wait(250);
+      fake.lag = const Duration(milliseconds: 7);
+      for (int round = 0; round < 12; round++) {
+        for (int v = 0; v <= 60 + round; v += 3) {
+          amp.turn(Knob.gain, v);
+          amp.turn(Knob.volume, v);
+          await wait(v % 4);
+        }
+        amp.turn(Knob.gain, 60 + round);
+        amp.turn(Knob.volume, 30 + round);
+        await wait(60);
+        expect(fake.live[27], 60 + round);
+        expect(fake.live[84], 30 + round);
+      }
+      await end();
+    });
+
+    test('delay, reverb and chorus switch on from zero and off at zero',
+        () async {
+      await connect();
+      amp.play(quick('clean'));
+      await wait(250);
+      expect(amp.read(Knob.delay).value, 0);
+      amp.turn(Knob.delay, 40);
+      amp.turn(Knob.mod, 35);
+      await wait(80);
+      expect(fake.live[7] & 0x40, 0);
+      expect(fake.live[63], 40);
+      expect(fake.live[61], greaterThan(0));
+      expect(fake.live[6] & 0x40, 0);
+      amp.turn(Knob.delay, 0);
+      await wait(80);
+      expect(fake.live[7] & 0x40, 0x40);
+      expect(amp.read(Knob.delay).value, 0);
+      amp.restoreOriginal();
+      await wait(250);
+      expectSound(fake.live, quick('clean').bytes);
+      expect(amp.isTweaked, false);
+      await end();
+    });
+
+    test('phone in charge puts a bumped knob back', () async {
+      await connect();
+      amp.play(quick('crunch'));
+      await wait(250);
+      for (int v = 60; v < 90; v += 5) {
+        fake.turnKnob(23, v);
+        await wait(20);
+      }
+      await wait(300);
+      expect(fake.live[27], 58);
+      expect(amp.read(Knob.gain).value, 58);
+      expect(amp.isTweaked, false);
+
+      store.phoneInCharge = false;
+      fake.turnKnob(23, 80);
+      fake.turnKnob(73, 40); // used to throw on this amp
+      await wait(50);
+      expect(amp.read(Knob.gain).value, 80);
+      expect(amp.read(Knob.volume).value, 40);
+      await wait(700);
+      expect(fake.live[27], 80);
+      expect(store.isTweaked(quick('crunch')), true);
+      await end();
+    });
+
+    test('saves to a preset, and follows the button on the amp', () async {
+      await connect();
+      amp.play(store.byId('purple-rain-solo')!);
+      amp.turn(Knob.reverb, 60);
+      await wait(150);
+      expect(await amp.putOnAmp(4), SaveResult.done);
+      expect(fake.stored[4][71], 60);
+      expect(amp.toneOnAmp(4)!.id, 'purple-rain-solo');
+      expect(amp.tone!.id, 'purple-rain-solo');
+      expect(amp.channel, 4);
+      fake.pressPreset();
+      await wait(50);
+      expect(amp.tone!.id, 'amp-5');
+      for (int i = 0; i < 6; i++) {
+        fake.pressPreset();
+        await wait(20);
+      }
+      expect(amp.tone!.id, 'purple-rain-solo');
+      expect(amp.read(Knob.reverb).value, 60);
+      await end();
+    });
+
+    test('all seven quick tones', () async {
+      await connect();
+      final steps = <int>[];
+      expect(await amp.putQuickTonesOnAmp(steps.add), SaveResult.done);
+      expect(steps, [1, 2, 3, 4, 5, 6, 7]);
+      for (int i = 0; i < 7; i++) {
+        expectSound(fake.stored[i], store.quick[i].bytes);
+        expect(amp.toneOnAmp(i)!.id, store.quick[i].id);
+      }
+      expect(fake.activeMask, 127);
+      expect(amp.tone!.id, 'clean');
+      expect(amp.channel, 0);
+      await end();
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('says so when the amp does not answer', () async {
+      await connect();
+      amp.play(quick('lead'));
+      await wait(200);
+      fake.deaf = true;
+      expect(await amp.putOnAmp(2), SaveResult.noAnswer);
+      expect(amp.busy, false);
+      await end();
+    });
+
+    test('comes back after the amp was switched off', () async {
+      await connect();
+      amp.play(quick('blues'));
+      await wait(200);
+      fake.switchedOn = false;
+      fake.disconnectDevice();
+      await until(() => amp.status == AmpStatus.notFound);
+      fake.switchedOn = true;
+      await until(() => amp.connected);
+      await wait(300);
+      expectSound(fake.live, quick('blues').bytes);
+      await end();
+    });
+
+    test('every effect in All settings can be chosen', () async {
+      await connect();
+      amp.play(quick('clean'));
+      for (int slot = 0; slot < Slot.names.length; slot++) {
+        for (int i = 0; i < amp.effects(slot).length; i++) {
+          amp.setEffect(slot, i);
+          for (final k in Knob.values) {
+            amp.read(k);
+          }
+          final kept = amp.bytes;
+          expect(kept.length, toneLength);
+          expect(kept.every((b) => b >= 0 && b < 128), true);
+        }
+      }
+      await end();
+    });
+  });
+
+  group('songs', () {
+    test('both kinds of QR code', () {
+      final store = ToneStore(null);
+      final t = store.songs.first;
+      final own = ToneCode.parse(ToneCode.encode(t));
+      expect(own.title, t.title);
+      expect(own.part, t.part);
+      expect(own.guitar, t.guitar);
+      expect(own.bytes, t.bytes);
+      final nux = ToneCode.parse(
+          '${ToneCode.nuxPrefix}${base64Encode([0x13, 1, ...t.bytes])}');
+      expect(nux.bytes, t.bytes);
+      final made = File('test/codes.txt').readAsLinesSync();
+      for (final line in made.where((l) => l.isNotEmpty)) {
+        expect(ToneCode.parse(line).title, 'Purple Rain');
+      }
+      for (final bad in [
+        'https://example.com',
+        '${ToneCode.nuxPrefix}AAAA',
+        '${ToneCode.nuxPrefix}${base64Encode([0x0f, 1, ...t.bytes])}',
+        '${ToneCode.frettyPrefix}nonsense',
+      ]) {
+        expect(() => ToneCode.parse(bad), throwsA(isA<ToneCodeError>()));
+      }
+    });
+
+    test('are still there after a restart', () async {
+      final dir = Directory.systemTemp.createTempSync();
+      final file = File('${dir.path}/tones.json');
+      final a = ToneStore(file);
+      final song = a.addSong(quickCopy(a));
+      a.setTweak(a.byId('clean')!, List.filled(toneLength, 7));
+      a.setDetails(a.byId('blues')!, 'Blues', '',
+          const GuitarSetup(Pickup.middle, 3, 4));
+      a.remove(a.byId('choo-lo-lead')!);
+      a.phoneInCharge = false;
+      await a.saved;
+
+      final b = ToneStore(file);
+      await b.load();
+      expect(b.songs.first.title, 'My song');
+      expect(b.songs.first.id, song.id);
+      expect(b.isTweaked(b.byId('clean')!), true);
+      expect(b.byId('blues')!.guitar.volume, 3);
+      expect(b.byId('choo-lo-lead'), null);
+      expect(b.phoneInCharge, false);
+
+      // a half-written file falls back to the one before
+      file.writeAsStringSync('{"songs": [');
+      final c = ToneStore(file);
+      await c.load();
+      expect(c.songs.first.title, 'My song');
+    });
+  });
+
+  group('screens', () {
+    Future<void> frame(WidgetTester t, {double h = 780, double text = 1}) async {
+      t.view.devicePixelRatio = 2;
+      t.view.physicalSize = Size(720, h * 2);
+      t.platformDispatcher.textScaleFactorTestValue = text;
+      addTearDown(t.view.reset);
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    }
+
+    Future<void> settle(WidgetTester t) async {
+      for (int i = 0; i < 14; i++) {
+        await t.runAsync(() => wait(10));
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    Future<void> shot(WidgetTester t, String name) => expectLater(
+        find.byType(MaterialApp), matchesGoldenFile('shots/$name.png'));
+
+    Future<void> open(WidgetTester t, {bool on = true}) async {
+      await t.runAsync(() => begin(on: on));
+      await t.runAsync(() async {
+        await amp.start();
+        if (on) {
+          await until(() => amp.connected);
+        } else {
+          await until(() => amp.status == AmpStatus.notFound);
+        }
+      });
+      await t.pumpWidget(FrettyApp(amp: amp));
+      await settle(t);
+    }
+
+    Future<void> close(WidgetTester t) async {
+      await t.pumpWidget(const SizedBox());
+      await t.runAsync(end);
+      await t.pump(const Duration(seconds: 6));
+    }
+
+    for (final (name, h, text) in [
+      ('', 780.0, 1.0),
+      ('small_', 600.0, 1.0),
+      ('bigtext_', 780.0, 1.35)
+    ]) {
+      testWidgets('walk through $name', (t) async {
+        await frame(t, h: h, text: text);
+        await open(t);
+        await shot(t, '${name}1_home');
+
+        await t.tap(find.text('Lead'));
+        await settle(t);
+        await shot(t, '${name}2_tone');
+        expect(amp.tone!.id, 'lead');
+
+        await t.tap(find.text('Dreamy'));
+        await t.pump(const Duration(milliseconds: 16));
+        await t.pump(const Duration(milliseconds: 260));
+        if (name.isEmpty) await shot(t, '3_moving');
+        await settle(t);
+
+        final gain = find.byType(KnobView).first;
+        final before = amp.read(Knob.gain).value;
+        await t.ensureVisible(gain);
+        await t.drag(gain, const Offset(0, -60));
+        await settle(t);
+        expect(amp.read(Knob.gain).value, before + 30);
+        await shot(t, '${name}4_tweaked');
+        await t.tap(find.text('Original'));
+        await settle(t);
+        expect(amp.read(Knob.gain).value, before);
+
+        await t.tap(find.text('All settings'));
+        await settle(t);
+        await shot(t, '${name}5_settings');
+        await t.drag(find.byType(ListView), const Offset(0, -900));
+        await settle(t);
+        await shot(t, '${name}6_settings_end');
+        await t.tap(find.byTooltip('Back').hitTestable(),
+            warnIfMissed: false);
+        await settle(t);
+        if (find.text('Put on amp').evaluate().isEmpty) {
+          final NavigatorState nav = t.state(find.byType(Navigator).first);
+          nav.pop();
+          await settle(t);
+        }
+
+        await t.tap(find.text('Put on amp'));
+        await settle(t);
+        await shot(t, '${name}7_put_on_amp');
+        await t.tapAt(const Offset(180, 10));
+        await settle(t);
+
+        await t.tap(find.text('Set your Pacifica to'));
+        await settle(t);
+        await shot(t, '${name}8_guitar');
+        await t.tapAt(const Offset(180, 10));
+        await settle(t);
+
+        await t.tap(find.text('Connected'));
+        await settle(t);
+        await shot(t, '${name}9_amp');
+        await close(t);
+      });
+    }
+
+    testWidgets('adding, tuner, no amp', (t) async {
+      await frame(t);
+      await open(t, on: false);
+      await shot(t, '10_no_amp');
+      await t.tap(find.text('Tuner'));
+      await settle(t);
+      await shot(t, '11_tuner_idle');
+      await t.tap(find.byTooltip('Back to tones'));
+      await settle(t);
+      await t.scrollUntilVisible(find.text('Add from QR code'), 200,
+          scrollable: find.byType(Scrollable).first);
+      await t.tap(find.text('Add from QR code'));
+      await settle(t);
+      await shot(t, '12_add');
+      await t.tapAt(const Offset(180, 10));
+      await settle(t);
+
+      final context = t.element(find.text('Add from QR code'));
+      final code =
+          '${ToneCode.nuxPrefix}${base64Encode([0x13, 1, ...store.songs.first.bytes])}';
+      nameAndSave(context, amp, code);
+      await settle(t);
+      await t.enterText(find.byType(TextField).first, 'Comfortably Numb');
+      await settle(t);
+      await shot(t, '13_name');
+      await t.ensureVisible(find.text('Save'));
+      await t.tap(find.text('Save'));
+      await settle(t);
+      expect(store.songs.first.title, 'Comfortably Numb');
+      await close(t);
+    });
+
+    testWidgets('tuner hears a string', (t) async {
+      await frame(t);
+      await open(t);
+      await t.tap(find.text('Tuner'));
+      await settle(t);
+      fake.tuner(7, 6, 44); // first word from the amp starts it
+      await settle(t);
+      fake.tuner(7, 6, 38);
+      await t.runAsync(() => wait(20));
+      await t.pump(const Duration(milliseconds: 200));
+      await t.pump(const Duration(milliseconds: 200));
+      await shot(t, '14_tuner_flat');
+      fake.tuner(7, 6, 51);
+      await t.runAsync(() => wait(20));
+      await t.pump(const Duration(milliseconds: 200));
+      await t.pump(const Duration(milliseconds: 200));
+      await shot(t, '15_tuner_good');
+      await t.pump(const Duration(seconds: 2));
+      await close(t);
+    });
+  });
+}
+
+Tone quickCopy(ToneStore s) =>
+    s.quick.first.copyWith(title: 'My song', part: 'Solo');

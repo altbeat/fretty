@@ -259,7 +259,7 @@ class NuxDeviceControl extends ChangeNotifier {
 
     //make it read from config
     String dev = SharedPrefs()
-        .getValue(SettingsKeys.device, _deviceInstances[0].productStringId);
+        .getValue(SettingsKeys.device, "mighty_lite2");
 
     _device = getDeviceFromId(dev) ?? _deviceInstances[0];
 
@@ -338,7 +338,11 @@ class NuxDeviceControl extends ChangeNotifier {
     _connectStatus.add(DeviceConnectionState.disconnected);
   }
 
+  ///Sees every message from the amp first. Returning true drops the message.
+  bool Function(List<int>)? incomingFilter;
+
   void _onDataReceive(List<int> data) {
+    if (incomingFilter?.call(data) ?? false) return;
     if (developer) onDataReceiveDebug?.call(data);
     _device.communication.onDataReceive(data);
   }

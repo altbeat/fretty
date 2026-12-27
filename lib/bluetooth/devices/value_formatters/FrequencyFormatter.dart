@@ -15,7 +15,7 @@ class LowFrequencyFormatter extends ValueFormatter {
 
   @override
   int valueToMidi7Bit(double value) {
-    return ((value - 20) / 280 * 100).floor();
+    return ((value - 20) / 280 * 100).round();
   }
 
   @override

@@ -1,0 +1,361 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
+
+import 'builtin.dart';
+
+/// Size of one tone as the amp stores it.
+const int toneLength = 113;
+const int masterIndex = 84;
+
+/// The five positions of the Pacifica's switch, bridge side first.
+enum Pickup {
+  bridge('Bridge pickup', [false, false, true]),
+  bridgeMiddle('Bridge and middle', [false, true, true]),
+  middle('Middle pickup', [false, true, false]),
+  neckMiddle('Neck and middle', [true, true, false]),
+  neck('Neck pickup', [true, false, false]);
+
+  const Pickup(this.label, this.lit);
+  final String label;
+
+  /// neck, middle, bridge
+  final List<bool> lit;
+}
+
+@immutable
+class GuitarSetup {
+  final Pickup pickup;
+  final int volume;
+  final int tone;
+  const GuitarSetup(this.pickup, this.volume, this.tone);
+
+  static const standard = GuitarSetup(Pickup.bridge, 10, 8);
+
+  List<int> toJson() => [pickup.index, volume, tone];
+
+  static GuitarSetup fromJson(dynamic json) {
+    if (json is! List || json.length < 3) return standard;
+    int at(int i, int max) =>
+        json[i] is num ? (json[i] as num).toInt().clamp(0, max) : 0;
+    return GuitarSetup(
+        Pickup.values[at(0, Pickup.values.length - 1)], at(1, 10), at(2, 10));
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is GuitarSetup &&
+      other.pickup == pickup &&
+      other.volume == volume &&
+      other.tone == tone;
+
+  @override
+  int get hashCode => Object.hash(pickup, volume, tone);
+}
+
+@immutable
+class Tone {
+  final String id;
+  final String title;
+  final String part;
+  final List<int> bytes;
+  final GuitarSetup guitar;
+  final bool quick;
+
+  const Tone(
+      {required this.id,
+      required this.title,
+      this.part = '',
+      required this.bytes,
+      this.guitar = GuitarSetup.standard,
+      this.quick = false});
+
+  String get fullName => part.isEmpty ? title : '$title, $part';
+
+  Tone copyWith(
+          {String? id,
+          String? title,
+          String? part,
+          List<int>? bytes,
+          GuitarSetup? guitar,
+          bool? quick}) =>
+      Tone(
+          id: id ?? this.id,
+          title: title ?? this.title,
+          part: part ?? this.part,
+          bytes: bytes ?? this.bytes,
+          guitar: guitar ?? this.guitar,
+          quick: quick ?? this.quick);
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'part': part,
+        'bytes': base64Encode(bytes),
+        'guitar': guitar.toJson(),
+      };
+
+  static Tone? fromJson(dynamic json) {
+    try {
+      final bytes = base64Decode(json['bytes'] as String);
+      if (bytes.length != toneLength) return null;
+      return Tone(
+          id: json['id'] as String,
+          title: json['title'] as String,
+          part: (json['part'] ?? '') as String,
+          bytes: bytes,
+          guitar: GuitarSetup.fromJson(json['guitar']));
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+class ToneCodeError implements Exception {
+  final String message;
+  const ToneCodeError(this.message);
+}
+
+/// Reads what is inside a tone QR code.
+///
+/// Two kinds exist: the amp maker's own, which holds only the sound, and ours,
+/// which also carries the song name and the guitar settings.
+class ToneCode {
+  static const nuxPrefix = 'nux://MightyAmp:';
+  static const frettyPrefix = 'fretty1:';
+  static const _nuxHeaderIds = [0x13, 0x14];
+
+  static Tone parse(String text) {
+    try {
+      final own = text.indexOf(frettyPrefix);
+      if (own >= 0) return _parseOwn(text.substring(own + frettyPrefix.length));
+      final nux = text.indexOf(nuxPrefix);
+      if (nux >= 0) return _parseNux(text.substring(nux + nuxPrefix.length));
+    } on ToneCodeError {
+      rethrow;
+    } catch (_) {
+      throw const ToneCodeError('This QR code is damaged.');
+    }
+    throw const ToneCodeError('This QR code is not a guitar tone.');
+  }
+
+  static Tone _parseNux(String b64) {
+    final data = base64Decode(base64.normalize(b64.trim()));
+    if (data.length < 90) {
+      throw const ToneCodeError('This QR code is damaged.');
+    }
+    if (!_nuxHeaderIds.contains(data[0])) {
+      throw const ToneCodeError('This tone is for a different NUX amp.');
+    }
+    if (data[1] != 1) {
+      throw const ToneCodeError('This tone is for a different amp version.');
+    }
+    return Tone(id: '', title: '', bytes: _tidy(data.sublist(2)));
+  }
+
+  static Tone _parseOwn(String b64) {
+    final raw = Uint8List.fromList(
+        zlib.decode(base64Url.decode(base64Url.normalize(b64.trim()))));
+    final headLength = raw[0] * 256 + raw[1];
+    final head =
+        jsonDecode(utf8.decode(raw.sublist(2, 2 + headLength))) as Map;
+    final bytes = raw.sublist(2 + headLength);
+    if (bytes.length < 90) {
+      throw const ToneCodeError('This QR code is damaged.');
+    }
+    return Tone(
+        id: '',
+        title: (head['t'] ?? '') as String,
+        part: (head['p'] ?? '') as String,
+        bytes: _tidy(bytes),
+        guitar: GuitarSetup.fromJson(head['g']));
+  }
+
+  static String encode(Tone tone) {
+    final head = utf8.encode(jsonEncode(
+        {'t': tone.title, 'p': tone.part, 'g': tone.guitar.toJson()}));
+    final raw = [head.length >> 8, head.length & 255, ...head, ...tone.bytes];
+    return frettyPrefix + base64Url.encode(ZLibEncoder(level: 9).convert(raw));
+  }
+
+  static List<int> _tidy(List<int> data) {
+    final bytes = List<int>.filled(toneLength, 0);
+    for (int i = 0; i < toneLength && i < data.length; i++) {
+      bytes[i] = data[i];
+    }
+    // some apps leave the overall level empty, which would mean -12 dB
+    if (bytes[masterIndex] == 0) bytes[masterIndex] = 50;
+    return bytes;
+  }
+}
+
+/// Everything the user keeps: songs, tweaks, switches. One small file.
+class ToneStore extends ChangeNotifier {
+  ToneStore(this._file);
+
+  final File? _file;
+  final List<Tone> _songs = [];
+  final Map<String, List<int>> _edits = {};
+  final Map<String, Map<String, dynamic>> _details = {};
+  final Set<String> _hidden = {};
+
+  bool _phoneInCharge = true;
+  bool _keepAwake = true;
+
+  bool get phoneInCharge => _phoneInCharge;
+  set phoneInCharge(bool v) {
+    _phoneInCharge = v;
+    _changed();
+  }
+
+  bool get keepAwake => _keepAwake;
+  set keepAwake(bool v) {
+    _keepAwake = v;
+    _changed();
+  }
+
+  List<Tone> get quick => quickTones.map(_withDetails).toList();
+
+  List<Tone> get songs => [
+        ..._songs,
+        ...songTones.where((t) => !_hidden.contains(t.id)).map(_withDetails),
+      ];
+
+  List<Tone> get all => [...quick, ...songs];
+
+  Tone? byId(String id) {
+    for (final t in all) {
+      if (t.id == id) return t;
+    }
+    return null;
+  }
+
+  Tone _withDetails(Tone t) {
+    final d = _details[t.id];
+    if (d == null) return t;
+    return t.copyWith(
+        title: d['title'] as String?,
+        part: d['part'] as String?,
+        guitar:
+            d['guitar'] == null ? null : GuitarSetup.fromJson(d['guitar']));
+  }
+
+  /// The user's tweaked version, or the tone as it came.
+  List<int> bytesFor(Tone t) => _edits[t.id] ?? t.bytes;
+
+  bool isTweaked(Tone t) => _edits.containsKey(t.id);
+
+  void setTweak(Tone t, List<int>? bytes) {
+    if (byId(t.id) == null) return;
+    if (bytes == null || listEquals(bytes, t.bytes)) {
+      if (_edits.remove(t.id) == null) return;
+    } else {
+      if (listEquals(_edits[t.id], bytes)) return;
+      _edits[t.id] = List.of(bytes);
+    }
+    _changed();
+  }
+
+  Tone addSong(Tone t) {
+    final song = t.copyWith(
+        id: 'song-${DateTime.now().microsecondsSinceEpoch}', quick: false);
+    _songs.insert(0, song);
+    _changed();
+    return song;
+  }
+
+  void setDetails(Tone t, String title, String part, GuitarSetup guitar) {
+    final i = _songs.indexWhere((s) => s.id == t.id);
+    if (i >= 0) {
+      _songs[i] = _songs[i].copyWith(title: title, part: part, guitar: guitar);
+    } else {
+      _details[t.id] = {
+        'title': title,
+        'part': part,
+        'guitar': guitar.toJson()
+      };
+    }
+    _changed();
+  }
+
+  void remove(Tone t) {
+    if (t.quick) return;
+    if (songTones.any((s) => s.id == t.id)) {
+      _hidden.add(t.id);
+    } else {
+      _songs.removeWhere((s) => s.id == t.id);
+    }
+    _edits.remove(t.id);
+    _changed();
+  }
+
+  Future<void> load() async {
+    final file = _file;
+    if (file == null) return;
+    for (final f in [file, File('${file.path}.old')]) {
+      try {
+        if (!await f.exists()) continue;
+        _read(jsonDecode(await f.readAsString()) as Map<String, dynamic>);
+        break;
+      } catch (e) {
+        debugPrint('Tones file unreadable: $e');
+      }
+    }
+    notifyListeners();
+  }
+
+  void _read(Map<String, dynamic> json) {
+    _songs
+      ..clear()
+      ..addAll(
+          (json['songs'] as List? ?? []).map(Tone.fromJson).whereType<Tone>());
+    _edits.clear();
+    (json['edits'] as Map? ?? {}).forEach((id, b64) {
+      final bytes = base64Decode(b64 as String);
+      if (bytes.length == toneLength) _edits[id as String] = bytes;
+    });
+    _details.clear();
+    (json['details'] as Map? ?? {}).forEach((id, d) {
+      _details[id as String] = Map<String, dynamic>.from(d as Map);
+    });
+    _hidden
+      ..clear()
+      ..addAll((json['hidden'] as List? ?? []).cast<String>());
+    _phoneInCharge = json['phoneInCharge'] as bool? ?? true;
+    _keepAwake = json['keepAwake'] as bool? ?? true;
+  }
+
+  Map<String, dynamic> _toJson() => {
+        'songs': _songs.map((s) => s.toJson()).toList(),
+        'edits': _edits.map((id, b) => MapEntry(id, base64Encode(b))),
+        'details': _details,
+        'hidden': _hidden.toList(),
+        'phoneInCharge': _phoneInCharge,
+        'keepAwake': _keepAwake,
+      };
+
+  Future<void> _writing = Future.value();
+
+  void _changed() {
+    notifyListeners();
+    final file = _file;
+    if (file == null) return;
+    final text = jsonEncode(_toJson());
+    // one write at a time; the previous file stays as a spare copy
+    _writing = _writing.then((_) async {
+      try {
+        final fresh = File('${file.path}.new');
+        await fresh.writeAsString(text, flush: true);
+        if (await file.exists()) await file.rename('${file.path}.old');
+        await fresh.rename(file.path);
+      } catch (e) {
+        debugPrint('Could not save tones: $e');
+      }
+    });
+  }
+
+  @visibleForTesting
+  Future<void> get saved => _writing;
+}

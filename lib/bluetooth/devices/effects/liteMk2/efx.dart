@@ -82,14 +82,14 @@ class TouchWahLiteMk2 extends EFXPro {
         handle: "type",
         value: 81,
         formatter: ValueFormatters.touchWahFormatterLiteMk2,
-        devicePresetIndex: 0,
+        devicePresetIndex: PresetDataIndexPlugPro.EFX_Para1,
         midiCC: MidiCCValuesPro.EFX_Para1),
     Parameter(
         name: "Wow",
         handle: "wow",
         value: 60,
         formatter: ValueFormatters.percentageMPPro,
-        devicePresetIndex: 0,
+        devicePresetIndex: PresetDataIndexPlugPro.EFX_Para2,
         midiCC: MidiCCValuesPro.EFX_Para2,
         midiControllerHandle: MidiControllerHandles.efxLevel),
     Parameter(
@@ -97,7 +97,7 @@ class TouchWahLiteMk2 extends EFXPro {
         handle: "sense",
         value: 27,
         formatter: ValueFormatters.percentageMPPro,
-        devicePresetIndex: 0,
+        devicePresetIndex: PresetDataIndexPlugPro.EFX_Para3,
         midiCC: MidiCCValuesPro.EFX_Para3,
         midiControllerHandle: MidiControllerHandles.efxRate),
   ];

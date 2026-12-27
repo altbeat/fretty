@@ -4,7 +4,6 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as path;
-import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'platformUtils.dart';
 
@@ -48,11 +47,13 @@ class SharedPrefs {
   }
 
   _init() async {
-    await _getDirectory();
+    try {
+      await _getDirectory();
+    } catch (e) {
+      _prefsReady = true;
+      return;
+    }
     await _loadPrefs();
-
-    bool value = getValue(SettingsKeys.screenAlwaysOn, false);
-    WakelockPlus.toggle(enable: value);
   }
 
   _getDirectory() async {

@@ -38,7 +38,7 @@ class DecibelFormatterMPPro extends ValueFormatter {
 
   @override
   int valueToMidi7Bit(double value) {
-    return ((value + 12) / 24 * 100).floor();
+    return ((value + 12) / 24 * 100).round();
   }
 
   @override
@@ -64,7 +64,7 @@ class DecibelFormatterEQ extends ValueFormatter {
 
   @override
   int valueToMidi7Bit(double value) {
-    return ((value + 15) / 30 * 100).floor();
+    return ((value + 15) / 30 * 100).round();
   }
 
   @override
