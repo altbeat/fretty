@@ -4,6 +4,7 @@ import '../../bluetooth/devices/effects/Processor.dart';
 import '../../bluetooth/devices/value_formatters/SwitchFormatters.dart';
 import '../../bluetooth/devices/value_formatters/TempoFormatter.dart';
 import '../amp.dart';
+import 'amp_sheet.dart';
 import 'look.dart';
 
 /// Every block of the tone, for when eight knobs are not enough.
@@ -39,7 +40,7 @@ class SettingsPage extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: Look.note),
                       ),
-                      _OriginalButton(amp: amp),
+                      _Keep(amp: amp),
                     ]),
                   ),
                   Expanded(
@@ -62,15 +63,23 @@ class SettingsPage extends StatelessWidget {
       );
 }
 
-class _OriginalButton extends StatelessWidget {
-  const _OriginalButton({required this.amp});
+class _Keep extends StatelessWidget {
+  const _Keep({required this.amp});
   final Amp amp;
 
   @override
-  Widget build(BuildContext context) => TextButton(
-      onPressed: amp.isTweaked && !amp.busy ? amp.restoreOriginal : null,
-      child: const Text('Original',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)));
+  Widget build(BuildContext context) {
+    final on = amp.isChanged && !amp.busy;
+    const style = TextStyle(fontSize: 16, fontWeight: FontWeight.w700);
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      TextButton(
+          onPressed: on ? amp.undo : null,
+          child: const Text('Undo', style: style)),
+      TextButton(
+          onPressed: on ? () => saveNow(context, amp) : null,
+          child: const Text('Save', style: style)),
+    ]);
+  }
 }
 
 class _Block extends StatelessWidget {

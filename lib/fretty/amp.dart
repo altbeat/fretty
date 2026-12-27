@@ -100,7 +100,6 @@ class Amp extends ChangeNotifier with _Connection {
         }
       }
     }
-    _flushTweak();
     _tone = t;
     _load(store.bytesFor(t));
     if (speakerOnly) _endSpeaker();
@@ -111,7 +110,6 @@ class Amp extends ChangeNotifier with _Connection {
   Future<void> selectPreset(int ch) async {
     final stored = _onAmp[ch];
     if (_busy || !connected || stored == null) return;
-    _flushTweak();
     if (speakerOnly) _endSpeaker();
     void go(int to) => device.setSelectedChannel(to,
         notifyBT: true, sendFullPreset: false, notifyUI: false);
@@ -151,7 +149,6 @@ class Amp extends ChangeNotifier with _Connection {
   /// Makes the amp forget all seven presets and take the ones it was sold with.
   Future<bool> bringBackOriginals() async {
     if (!connected || _busy) return false;
-    _flushTweak();
     if (speakerOnly) _endSpeaker();
     _tone = null;
     _keepOriginals = true;
@@ -188,12 +185,10 @@ class Amp extends ChangeNotifier with _Connection {
               ? 'other amp model'
               : 'no amp model');
 
-  /// Back to how the tone came.
+  /// Back to how the tone came, before anything was saved over it.
   void restoreOriginal() {
     final t = _tone;
     if (t == null || _busy) return;
-    _tweakTimer?.cancel();
-    _tweakTimer = null;
     store.setTweak(t, null);
     if (_isAmpOwn(t) && toneOnAmp(channel)?.id == t.id) {
       selectPreset(channel);
@@ -212,6 +207,7 @@ class Amp extends ChangeNotifier with _Connection {
   void _load(List<int> bytes) {
     _bytes = List.of(bytes);
     if (_delicate(_bytes)) _bytes[3] |= 0x40;
+    _saved = List.of(_bytes);
     _preset.setupPresetFromNuxDataArray(_bytes);
     if (connected) _control.sendFullPresetSettings();
   }
@@ -229,32 +225,56 @@ class Amp extends ChangeNotifier with _Connection {
     _bytes = fresh;
   }
 
-  Timer? _tweakTimer;
-
   void _tweaked() {
     _capture();
-    _tweakTimer?.cancel();
-    _tweakTimer = Timer(const Duration(milliseconds: 500), _flushTweak);
     notifyListeners();
   }
 
-  void _flushTweak() {
-    if (_tweakTimer == null) return;
-    _tweakTimer!.cancel();
-    _tweakTimer = null;
+  /// The settings as they were loaded or last saved.
+  List<int> _saved = List.filled(toneLength, 0);
+
+  /// Knobs were moved since. Nothing is kept until [save].
+  bool get isChanged => _tone != null && !_sameSound(_bytes, _saved);
+
+  /// Keeps the knobs where they are: a tone in Fretty, one of the amp's own
+  /// presets in the amp.
+  Future<SaveResult> save() async {
     final t = _tone;
-    if (t != null && !speakerOnly) store.setTweak(t, _bytes);
+    if (t == null) return SaveResult.noAnswer;
+    if (_isAmpOwn(t)) {
+      final r = await putOnAmp(channel);
+      if (r == SaveResult.done) _tone = toneOnAmp(channel);
+      notifyListeners();
+      return r;
+    }
+    store.setTweak(t, _bytes);
+    _saved = List.of(_bytes);
+    notifyListeners();
+    return SaveResult.done;
   }
 
+  /// Back to how it was before the knobs were moved.
+  void undo() {
+    final t = _tone;
+    if (t == null || _busy) return;
+    if (_isAmpOwn(t) && connected) {
+      selectPreset(channel);
+      return;
+    }
+    _load(_saved);
+    notifyListeners();
+  }
+
+  /// Knobs moved and saved since the tone came.
   bool get isTweaked {
     final t = _tone;
     return t != null && !_sameSound(_bytes, t.bytes);
   }
 
-  // ----------------------------------------------------------------- laptop
+  // ----------------------------------------------------------------- computer
 
-  /// The amp is a plain speaker: the untouched guitar goes to the laptop, and
-  /// only what the laptop sends back is heard.
+  /// The amp is a plain speaker: the untouched guitar goes to the computer, and
+  /// only what the computer sends back is heard.
   bool get speakerOnly => store.usb.speakerOnly;
 
   ProUsbSettings get _usb => device as ProUsbSettings;
@@ -286,7 +306,7 @@ class Amp extends ChangeNotifier with _Connection {
       }
     }
     _sendUsbMode();
-    if (!on && connected) _usb.setUsbDryWetVol(store.usb.laptopShare ?? 0);
+    if (!on && connected) _usb.setUsbDryWetVol(store.usb.computerShare ?? 0);
     notifyListeners();
   }
 
@@ -309,7 +329,6 @@ class Amp extends ChangeNotifier with _Connection {
     if (on == speakerOnly || _busy || !connected) return;
     if (on && _forPhone) return;
     if (on) {
-      _flushTweak();
       store.setUsb((u) => u.speakerOnly = true);
       _speakerNow();
     } else {
@@ -332,7 +351,7 @@ class Amp extends ChangeNotifier with _Connection {
   void _endSpeaker() {
     store.setUsb((u) => u.speakerOnly = false);
     _sendUsbMode();
-    if (connected) _usb.setUsbDryWetVol(store.usb.laptopShare ?? 0);
+    if (connected) _usb.setUsbDryWetVol(store.usb.computerShare ?? 0);
   }
 
   void _sendUsbMode() {
@@ -371,8 +390,8 @@ class Amp extends ChangeNotifier with _Connection {
     if (connected) _usb.setUsbPlaybackVol(v);
   }
 
-  void setLaptopShare(int v) {
-    store.setUsb((u) => u.laptopShare = v);
+  void setComputerShare(int v) {
+    store.setUsb((u) => u.computerShare = v);
     if (connected && !speakerOnly) _usb.setUsbDryWetVol(v);
   }
 
@@ -510,10 +529,10 @@ class Amp extends ChangeNotifier with _Connection {
   }
 
   /// Where the knob stands in the tone as it came.
-  int originalValue(Knob k) {
+  int savedValue(Knob k) {
     final t = _tone;
     if (t == null) return read(k).value;
-    return _peek(t.bytes, () => read(k).value);
+    return _peek(_saved, () => read(k).value);
   }
 
   /// Runs [f] as if [bytes] were loaded, without sending anything.
@@ -598,16 +617,17 @@ class Amp extends ChangeNotifier with _Connection {
       _load(untouched);
       return;
     }
-    _flushTweak();
     final ch = device.selectedChannel;
     final stored = _onAmp[ch];
     if (stored == null) {
       _tone = null;
       _capture();
+      _saved = List.of(_bytes);
       return;
     }
     _tone = toneOnAmp(ch);
     _bytes = List.of(stored);
+    _saved = List.of(stored);
     _preset.setupPresetFromNuxDataArray(_bytes);
   }
 
@@ -624,7 +644,9 @@ class Amp extends ChangeNotifier with _Connection {
       _speakerNow();
     } else if (_tone != null && !_isAmpOwn(_tone!)) {
       // something was already open in the app: the amp follows it
+      final saved = _saved;
       _load(_bytes);
+      _saved = saved;
     } else {
       _followAmp();
     }
@@ -714,10 +736,12 @@ class Amp extends ChangeNotifier with _Connection {
     if (!connected) return SaveResult.notConnected;
     if (_busy) return SaveResult.noAnswer;
     if (_delicate(_bytes) && channel != ch) return SaveResult.onlyThere;
-    _flushTweak();
     _busy = true;
     notifyListeners();
     try {
+      final t = _tone;
+      // the same knobs in Fretty, or the amp's copy would seem another tone
+      if (t != null && !_isAmpOwn(t)) store.setTweak(t, _bytes);
       return await _write(ch, List.of(_bytes));
     } finally {
       _finishWrite();
@@ -728,12 +752,11 @@ class Amp extends ChangeNotifier with _Connection {
   Future<SaveResult> putQuickTonesOnAmp(void Function(int done) progress) async {
     if (!connected) return SaveResult.notConnected;
     if (_busy) return SaveResult.noAnswer;
-    _flushTweak();
     if (speakerOnly) _endSpeaker();
     _busy = true;
     notifyListeners();
     try {
-      final quick = store.quick;
+      final quick = store.quick; // seven of them
       // back to front, so that the amp ends on the first one
       for (int i = quick.length - 1; i >= 0; i--) {
         final r = await _write(i, List.of(store.bytesFor(quick[i])));
@@ -777,6 +800,7 @@ class Amp extends ChangeNotifier with _Connection {
       _onAmp[ch] = stored;
       _forget();
       _bytes = bytes;
+      _saved = List.of(bytes);
       _preset.setupPresetFromNuxDataArray(bytes);
       return _sameSound(stored, bytes)
           ? SaveResult.done
@@ -802,7 +826,6 @@ class Amp extends ChangeNotifier with _Connection {
 
   @override
   void dispose() {
-    _tweakTimer?.cancel();
     _onLost();
     _control.incomingFilter = null;
     _control.removeListener(_onControlChanged);

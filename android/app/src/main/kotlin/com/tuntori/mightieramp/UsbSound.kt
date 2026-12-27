@@ -27,5 +27,11 @@ object UsbSound {
     @JvmStatic external fun loopClear(handle: Long)
     @JvmStatic external fun loopVolume(handle: Long, volume: Float)
     @JvmStatic external fun loopInfo(handle: Long): IntArray
+    @JvmStatic external fun loopSet(handle: Long, wishes: DoubleArray)
+    @JvmStatic external fun loopLayers(handle: Long, steps: Int): FloatArray?
+    @JvmStatic external fun loopCurve(handle: Long, id: Int, steps: Int): FloatArray?
+    @JvmStatic external fun loopLayer(handle: Long, id: Int, on: Boolean, level: Float)
+    @JvmStatic external fun loopRemove(handle: Long, id: Int)
+    @JvmStatic external fun loopBass(handle: Long, id: Int, on: Boolean): Boolean
     @JvmStatic external fun giveBack(fd: Int, iface: Int): Int
 }

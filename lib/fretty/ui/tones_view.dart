@@ -112,7 +112,7 @@ class _TonesViewState extends State<TonesView> {
                       onTap: () => _side(true))),
             ]),
             const SizedBox(height: 6),
-            Expanded(child: _list(place.songs ? songs : amps)),
+            Expanded(child: _list(_grouped(place.songs ? songs : amps))),
           ] else
             Expanded(
               child: _found(amps.where((t) => t.matches(words)).toList(),
@@ -123,13 +123,34 @@ class _TonesViewState extends State<TonesView> {
     );
   }
 
-  Widget _row(Tone t) => SongRow(
-      key: ValueKey(t.id),
-      tone: t,
-      playing: t.id == amp.tone?.id,
-      onTap: () => widget.onPick(t));
+  /// Tones of the same name share a row.
+  List<List<Tone>> _grouped(List<Tone> tones) {
+    final out = <List<Tone>>[];
+    for (final t in tones) {
+      if (out.isNotEmpty && ToneStore.sameName(out.last.first, t)) {
+        out.last.add(t);
+      } else {
+        out.add([t]);
+      }
+    }
+    return out;
+  }
 
-  Widget _list(List<Tone> tones) => Scrollbar(
+  Widget _row(List<Tone> versions) {
+    final playing = versions.any((t) => t.id == amp.tone?.id);
+    return SongRow(
+        key: ValueKey(versions.first.id),
+        title: versions.first.title,
+        note: versions.length == 1
+            ? versions.first.about
+            : versions.map((t) => t.version).join(', '),
+        playing: playing,
+        onTap: () => widget.onPick(playing
+            ? versions.firstWhere((t) => t.id == amp.tone?.id)
+            : versions.first));
+  }
+
+  Widget _list(List<List<Tone>> tones) => Scrollbar(
         controller: _scroll,
         interactive: true,
         child: ListView.builder(
@@ -152,7 +173,7 @@ class _TonesViewState extends State<TonesView> {
             if (list.isNotEmpty) ...[
               const SizedBox(height: 10),
               Text(name, style: Look.heading),
-              for (final t in list) _row(t),
+              for (final t in _grouped(list)) _row(t),
             ],
         ],
       );
@@ -161,10 +182,11 @@ class _TonesViewState extends State<TonesView> {
 class SongRow extends StatelessWidget {
   const SongRow(
       {super.key,
-      required this.tone,
+      required this.title,
+      required this.note,
       required this.playing,
       required this.onTap});
-  final Tone tone;
+  final String title, note;
   final bool playing;
   final VoidCallback onTap;
 
@@ -183,12 +205,12 @@ class SongRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Text(tone.title,
+                    Text(title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Look.body),
-                    if (tone.part.isNotEmpty)
-                      Text(tone.part,
+                    if (note.isNotEmpty)
+                      Text(note,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Look.note),

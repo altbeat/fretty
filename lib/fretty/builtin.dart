@@ -69,6 +69,45 @@ final List<Tone> quickTones = [
           'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
 ];
 
+final List<Tone> moreTones = [
+  Tone(
+      id: 'chime',
+      title: 'Chime',
+      quick: true,
+      guitar: const GuitarSetup(Pickup.bridgeMiddle, 8, 9),
+      bytes: base64Decode(
+          'AABOCQBBQQEBEgAAAAAAAAAAAAAjMgAAAAAAKlAuAEAqAAAAAAAAAAAAAAAA'
+          'AAAAACgyAAAAADwkAAAAAEsSDAAAAAAAACYaNwAAAAAAMhJAAAAAMgAAAAAA'
+          'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
+  Tone(
+      id: 'funk',
+      title: 'Funk',
+      quick: true,
+      guitar: const GuitarSetup(Pickup.neckMiddle, 8, 10),
+      bytes: base64Decode(
+          'AAAOAQBBQUEBAQAAAAAAAAAAAAA0NAAAAAAAMEgqOj4BAAAAAAAAAAAAAAAA'
+          'AAAAACgyAAAAADwkAAAAAEscAAAAAAAAABwOMgAAAAAAMhJAAAAAMgAAAAAA'
+          'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
+  Tone(
+      id: 'classic',
+      title: 'Classic rock',
+      quick: true,
+      guitar: const GuitarSetup(Pickup.bridge, 9, 8),
+      bytes: base64Decode(
+          'AABOCgABQUEBBwAAAAAAAAAAAAAjMgAAAAAAREI2QDg+AAAAAAAAAAAAAAAA'
+          'AAAAABw0AAAAADwkAAAAAEscAAAAAAAAACMUMgAAAAAAMhowAAAAMgAAAAAA'
+          'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
+  Tone(
+      id: 'bass',
+      title: 'Bass',
+      quick: true,
+      guitar: const GuitarSetup(Pickup.neck, 10, 4),
+      bytes: base64Decode(
+          'AAAOAwBBQUFBAgAAAAAAAAAAAAAtNwAAAAAALEo8OCIiAAAAAAAAAAAAAAAA'
+          'AAAAACgyAAAAADwkAAAAAEscAAAAAAAAACMAMgAAAAAAMgAeAAAAMgAAAAAA'
+          'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
+];
+
 final List<Tone> songTones = [
   Tone(
       id: 'purple-rain-intro',
@@ -103,12 +142,22 @@ final List<Tone> songTones = [
   Tone(
       id: 'choo-lo-lead',
       title: 'Choo Lo',
-      part: 'Lead solo',
+      part: 'Overdrive solo',
       quick: false,
       guitar: const GuitarSetup(Pickup.bridge, 10, 8),
       bytes: base64Decode(
           'AAAFDAABQQQCCQAAAAAAAAAAAABMQDoAAAAASDwyUCgqAAAAAAAAAAAAAAAA'
           'AAAAAC0jAAAAIDwkAAAAAGQeIAAAAAAAACgQMgAAAAAAMhowAAAAMgAAAAAA'
+          'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
+  Tone(
+      id: 'choo-lo-rhythm',
+      title: 'Choo Lo',
+      part: 'Rhythm',
+      quick: false,
+      guitar: const GuitarSetup(Pickup.bridgeMiddle, 8, 8),
+      bytes: base64Decode(
+          'AABOCQBBQUEBEgAAAAAAAAAAAAAjMgAAAAAAME4uADwqAAAAAAAAAAAAAAAA'
+          'AAAAACgyAAAAADwkAAAAAEscAAAAAAAAACgaNAAAAAAAMhJAAAAAMgAAAAAA'
           'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')),
   Tone(
       id: 'slow-dancing',

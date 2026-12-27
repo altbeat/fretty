@@ -102,6 +102,25 @@ class Tone {
         .every((w) => here.contains(w));
   }
 
+  /// What a tone is good for, in a few words.
+  static const _abouts = {
+    'clean': 'Open and bright, for chords',
+    'blues': 'Warm, breaks up when you dig in',
+    'crunch': 'Rock rhythm, medium gain',
+    'distortion': 'Thick, for power chords',
+    'lead': 'Singing solo with echo',
+    'dreamy': 'Chorus and a long echo',
+    'metal': 'Tight and heavy',
+    'chime': 'Jangly, for picked chords',
+    'funk': 'Snappy and even, for rhythm',
+    'classic': 'Cranked British stack',
+    'bass': 'Round and dry, for bass loops',
+  };
+  String get about => part.isNotEmpty ? part : _abouts[id] ?? '';
+
+  /// What this one is called next to others of the same name.
+  String get version => part.isEmpty ? 'First' : part;
+
   String get fullName => part.isEmpty ? title : '$title, $part';
 
   Tone copyWith(
@@ -267,7 +286,7 @@ class ToneCode {
   }
 }
 
-/// What the laptop hears of the guitar.
+/// What the computer hears of the guitar.
 enum UsbMode { plain, tone, reamp }
 
 /// The amp can't report these, so an empty one means Fretty never set it.
@@ -276,7 +295,7 @@ class UsbSettings {
   bool loopback = false;
   int? recording;
   int? playback;
-  int? laptopShare;
+  int? computerShare;
   bool speakerOnly = false;
 
   /// How loud phone music goes to the amp while the phone records.
@@ -287,7 +306,7 @@ class UsbSettings {
         'loopback': loopback,
         'recording': recording,
         'playback': playback,
-        'laptopShare': laptopShare,
+        'laptopShare': computerShare,
         'speakerOnly': speakerOnly,
         'musicVolume': musicVolume,
       };
@@ -299,9 +318,47 @@ class UsbSettings {
     int? level(String k) => (json[k] as num?)?.toInt().clamp(0, 100);
     recording = level('recording');
     playback = level('playback');
-    laptopShare = level('laptopShare');
+    computerShare = level('laptopShare');
     speakerOnly = json['speakerOnly'] == true;
     musicVolume = level('musicVolume') ?? 50;
+  }
+}
+
+/// How the looper and the metronome behave.
+class LoopSettings {
+  bool fromTop = true, ring = true;
+  bool metronome = false, keepTicking = true;
+  int bpm = 90, beats = 4;
+
+  /// Bars until the first recording ends by itself, 0 to end it by hand.
+  int bars = 0;
+  double tickLevel = 1, volume = 1;
+
+  Map<String, dynamic> toJson() => {
+        'fromTop': fromTop,
+        'ring': ring,
+        'metronome': metronome,
+        'keepTicking': keepTicking,
+        'bpm': bpm,
+        'beats': beats,
+        'bars': bars,
+        'tickLevel': tickLevel,
+        'volume': volume,
+      };
+
+  void read(Map json) {
+    bool yes(String k, bool or) => json[k] as bool? ?? or;
+    num n(String k, num or, num low, num high) =>
+        (json[k] as num? ?? or).clamp(low, high);
+    fromTop = yes('fromTop', true);
+    ring = yes('ring', true);
+    metronome = yes('metronome', false);
+    keepTicking = yes('keepTicking', true);
+    bpm = n('bpm', 90, 40, 240).toInt();
+    beats = n('beats', 4, 2, 8).toInt();
+    bars = n('bars', 0, 0, 16).toInt();
+    tickLevel = n('tickLevel', 1, 0, 2).toDouble();
+    volume = n('volume', 1, 0, 1.5).toDouble();
   }
 }
 
@@ -339,6 +396,41 @@ class ToneStore extends ChangeNotifier {
     _changed();
   }
 
+  final LoopSettings loop = LoopSettings();
+  void setLoop(void Function(LoopSettings) change) {
+    change(loop);
+    _changed();
+  }
+
+  /// The tones on the first page. Null until the user chooses.
+  List<String>? _pins;
+  List<Tone> get pinned {
+    final pins = _pins;
+    if (pins == null) return [...quick, ...more];
+    return [for (final id in pins) byId(id)].whereType<Tone>().toList();
+  }
+
+  bool isPinned(Tone t) =>
+      _pins?.contains(t.id) ?? (t.quick && byId(t.id) != null);
+
+  void setPinned(Tone t, bool on) {
+    final pins = _pins ?? [for (final t in pinned) t.id];
+    pins.remove(t.id);
+    if (on) pins.insert(0, t.id);
+    _pins = pins;
+    _changed();
+  }
+
+  /// The tones that share a name, such as the rhythm and the solo of a song.
+  List<Tone> versionsOf(Tone t) => [
+        for (final v in all)
+          if (sameName(v, t)) v
+      ]..sort(Tone.byName);
+
+  static bool sameName(Tone a, Tone b) =>
+      a.forAmp == b.forAmp &&
+      a.title.trim().toLowerCase() == b.title.trim().toLowerCase();
+
   bool _phoneInCharge = true;
   bool _keepAwake = true;
 
@@ -355,13 +447,14 @@ class ToneStore extends ChangeNotifier {
   }
 
   List<Tone> get quick => quickTones.map(_withDetails).toList();
+  List<Tone> get more => moreTones.map(_withDetails).toList();
 
   List<Tone> get songs => [
         ..._songs,
         ...songTones.where((t) => !_hidden.contains(t.id)).map(_withDetails),
       ];
 
-  List<Tone> get all => [...originals, ...quick, ...songs];
+  List<Tone> get all => [...originals, ...quick, ...more, ...songs];
 
   Tone? byId(String id) {
     for (final t in all) {
@@ -495,6 +588,8 @@ class ToneStore extends ChangeNotifier {
     _phoneInCharge = json['phoneInCharge'] as bool? ?? true;
     _keepAwake = json['keepAwake'] as bool? ?? true;
     usb.read(json['usb'] as Map? ?? {});
+    loop.read(json['loop'] as Map? ?? {});
+    _pins = (json['pins'] as List?)?.cast<String>().toList();
   }
 
   Map<String, dynamic> _toJson() => {
@@ -506,6 +601,8 @@ class ToneStore extends ChangeNotifier {
         'phoneInCharge': _phoneInCharge,
         'keepAwake': _keepAwake,
         'usb': usb.toJson(),
+        'loop': loop.toJson(),
+        if (_pins != null) 'pins': _pins,
       };
 
   Future<void> _writing = Future.value();

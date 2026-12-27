@@ -74,6 +74,8 @@ class MainActivity: FlutterActivity() {
             channel.invokeMethod("level", mapOf("level" to level, "ms" to ms))
         }
         LoopPedal.onLoop = { channel.invokeMethod("loop", it) }
+        LoopPedal.onLayers = { channel.invokeMethod("layers", it) }
+        LoopPedal.again()
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "state" -> {}
@@ -85,6 +87,25 @@ class MainActivity: FlutterActivity() {
                 "loopClear" -> LoopPedal.clear()
                 "loopVolume" -> LoopPedal.volume((call.arguments as Double).toFloat())
                 "loopClose" -> LoopPedal.close()
+                "loopSet" -> LoopPedal.set(call.arguments as DoubleArray)
+                "loopLayer" -> {
+                    val a = call.arguments as List<*>
+                    LoopPedal.layer(a[0] as Int, a[1] as Boolean, (a[2] as Double).toFloat())
+                }
+                "loopRemove" -> LoopPedal.remove(call.arguments as Int)
+                "loopBass" -> {
+                    val a = call.arguments as List<*>
+                    LoopPedal.bass(a[0] as Int, a[1] as Boolean)
+                }
+                "loopCurve" -> {
+                    result.success(LoopPedal.curve(call.arguments as Int))
+                    return@setMethodCallHandler
+                }
+                "tick" -> {
+                    val a = call.arguments as DoubleArray
+                    Metronome.start(a[0], a[1].toInt(), a[2])
+                }
+                "tickStop" -> Metronome.stop()
                 "arm" -> Recorder.arm()
                 "close" -> Recorder.close()
                 "record" -> Recorder.record()
@@ -116,6 +137,8 @@ class MainActivity: FlutterActivity() {
         Recorder.onState = null
         Recorder.onLevel = null
         LoopPedal.onLoop = null
+        LoopPedal.onLayers = null
+        Metronome.stop()
         Recordings.onPlaying = null
         super.cleanUpFlutterEngine(flutterEngine)
     }

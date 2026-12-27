@@ -51,20 +51,20 @@ class _DetailsSheetState extends State<DetailsSheet> {
                   controller: _title,
                   textCapitalization: TextCapitalization.words,
                   onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(labelText: 'Song')),
+                  decoration: const InputDecoration(labelText: 'Name')),
               const SizedBox(height: 10),
               TextField(
                   controller: _part,
                   textCapitalization: TextCapitalization.sentences,
                   decoration: const InputDecoration(
-                      labelText: 'Part, such as solo (optional)')),
+                      labelText: 'Version, such as solo (optional)')),
               const SizedBox(height: 18),
             ],
             const Text('On the guitar', style: Look.heading),
             const SizedBox(height: 10),
             Row(children: [
-              PickupDrawing(pickup: _g.pickup),
-              const SizedBox(width: 20),
+              PickupSwitch(pickup: _g.pickup),
+              const SizedBox(width: 16),
               Expanded(child: Text(_g.pickup.label, style: Look.body)),
             ]),
             _slider('Pickup switch', (Pickup.values.length - 1 - _g.pickup.index),
@@ -107,21 +107,80 @@ Future<void> editDetails(BuildContext context, Amp amp, Tone tone) async {
   final t = await showSheet<Tone>(
       context,
       (_) => DetailsSheet(
-          heading: tone.quick ? tone.title : 'Edit song',
+          heading: tone.quick ? tone.title : 'Name and guitar',
           tone: tone,
           nameEditable: !tone.quick));
   if (t != null) amp.store.setDetails(tone, t.title, t.part, t.guitar);
 }
 
-/// Keeps the sound as it is now under a new name.
-Future<void> saveCopy(BuildContext context, Amp amp, Tone tone) async {
+/// Keeps the sound as it is now: under a new name, or next to the others of
+/// the same name.
+Future<void> saveCopy(BuildContext context, Amp amp, Tone tone,
+    {bool version = false}) async {
   final now = List.of(amp.bytes);
   final t = await showSheet<Tone>(
       context,
-      (_) => DetailsSheet(
-          heading: 'New song',
-          tone: tone.copyWith(title: '', part: '', bytes: now),
-          nameEditable: true));
+      (_) => version
+          ? VersionSheet(tone: tone.copyWith(part: '', bytes: now))
+          : DetailsSheet(
+              heading: 'Save as new',
+              tone: tone.copyWith(title: '', part: '', bytes: now),
+              nameEditable: true));
   if (t == null) return;
-  amp.play(amp.store.addSong(t));
+  amp.play(amp.store.addSong(t.copyWith(isAmp: tone.forAmp)));
+}
+
+/// Only a name is needed for another version of the same song.
+class VersionSheet extends StatefulWidget {
+  const VersionSheet({super.key, required this.tone});
+  final Tone tone;
+
+  @override
+  State<VersionSheet> createState() => _VersionSheetState();
+}
+
+class _VersionSheetState extends State<VersionSheet> {
+  final _name = TextEditingController();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _pick(String name) =>
+      Navigator.pop(context, widget.tone.copyWith(part: name.trim()));
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(Look.side, 22, Look.side, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('New version', style: Look.title),
+            Text('of ${widget.tone.title}', style: Look.note),
+            const SizedBox(height: 16),
+            Row(children: [
+              for (final (i, n) in const ['Rhythm', 'Clean', 'Solo'].indexed) ...[
+                if (i > 0) const SizedBox(width: 8),
+                Expanded(
+                    child: Block(n, height: 46, onTap: () => _pick(n))),
+              ],
+            ]),
+            const SizedBox(height: 12),
+            TextField(
+                controller: _name,
+                textCapitalization: TextCapitalization.sentences,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(labelText: 'Another name')),
+            const SizedBox(height: 14),
+            Block('Save',
+                fill: Fill.orange,
+                onTap: _name.text.trim().isEmpty
+                    ? null
+                    : () => _pick(_name.text)),
+          ],
+        ),
+      );
 }

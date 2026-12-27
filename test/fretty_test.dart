@@ -11,6 +11,8 @@ import 'package:mighty_plug_manager/fretty/amp.dart';
 import 'package:mighty_plug_manager/fretty/app.dart';
 import 'package:mighty_plug_manager/fretty/recorder.dart';
 import 'package:mighty_plug_manager/fretty/tone.dart';
+import 'package:mighty_plug_manager/fretty/ui/guitar_card.dart';
+import 'package:mighty_plug_manager/fretty/ui/layers_page.dart';
 import 'package:mighty_plug_manager/fretty/ui/add_song.dart';
 import 'package:mighty_plug_manager/fretty/ui/knob.dart';
 
@@ -191,8 +193,77 @@ void main() {
       expect(amp.read(Knob.volume).value, 40);
       await wait(700);
       expect(fake.live[27], 80);
-      expect(store.isTweaked(quick('crunch')), true);
+      // nothing is kept until it is saved
+      expect(amp.isChanged, true);
+      expect(store.isTweaked(quick('crunch')), false);
     });
+
+    test('knobs go back unless they are saved', () async {
+      await connect();
+      amp.play(quick('crunch'));
+      await wait(250);
+      amp.turn(Knob.gain, 90);
+      await wait(700);
+      expect(amp.isChanged, true);
+      amp.play(quick('lead'));
+      await wait(250);
+      amp.play(quick('crunch'));
+      await wait(250);
+      expect(fake.live[27], 58);
+      expect(amp.isChanged, false);
+
+      amp.turn(Knob.gain, 70);
+      expect(await amp.save(), SaveResult.done);
+      expect(amp.isChanged, false);
+      amp.turn(Knob.gain, 20);
+      await wait(100);
+      amp.undo();
+      await wait(250);
+      expect(fake.live[27], 70);
+      amp.play(quick('lead'));
+      await wait(250);
+      amp.play(quick('crunch'));
+      await wait(250);
+      expect(fake.live[27], 70);
+      amp.restoreOriginal();
+      await wait(250);
+      expect(fake.live[27], 58);
+      expect(amp.isChanged, false);
+
+      // the amp's own preset: saved in the amp
+      amp.selectPreset(1);
+      await wait(250);
+      amp.turn(Knob.bass, 77);
+      await wait(100);
+      final kept = List.of(fake.stored[1]);
+      amp.undo();
+      await wait(300);
+      expect(fake.live, kept);
+      amp.turn(Knob.bass, 66);
+      await wait(100);
+      expect(await amp.save(), SaveResult.done);
+      expect(fake.stored[1][29], 66);
+      expect(amp.isChanged, false);
+      expect(amp.isPlayingPreset(1), true);
+    });
+
+    test('unsaved knobs survive a lost connection, unsaved', () async {
+      await connect();
+      amp.play(quick('crunch'));
+      amp.turn(Knob.gain, 90);
+      await wait(250);
+      fake.switchedOn = false;
+      fake.disconnectDevice();
+      await until(() => amp.status == AmpStatus.notFound);
+      fake.switchedOn = true;
+      await until(() => amp.connected);
+      await wait(300);
+      expect(fake.live[27], 90);
+      expect(amp.isChanged, true);
+      amp.undo();
+      await wait(250);
+      expect(fake.live[27], 58);
+    }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('saves to a preset, and follows the button on the amp', () async {
       await connect();
@@ -401,7 +472,7 @@ void main() {
       expect([fake.usbMode, fake.usbRec, fake.usbPlay], [0, 70, 35]);
       amp.setUsbMode(UsbMode.tone);
       amp.setLoopback(true);
-      amp.setLaptopShare(40);
+      amp.setComputerShare(40);
       await wait(60);
       expect([fake.usbMode, fake.usbMix], [0x11, 40]);
     });
@@ -502,6 +573,31 @@ void main() {
       expect(store.byId('purple-rain-solo')!.title, 'Rain');
     });
 
+    test('versions of a song, and the first page', () {
+      final store = ToneStore(null);
+      final lead = store.byId('choo-lo-lead')!;
+      expect([for (final t in store.versionsOf(lead)) t.version],
+          ['Clean solo', 'Overdrive solo', 'Rhythm']);
+      store.addSong(lead.copyWith(title: 'choo lo ', part: 'Intro'));
+      expect(store.versionsOf(lead).length, 4);
+      // a preset and a song of the same name stay apart
+      store.addSong(lead.copyWith(part: 'Amp', isAmp: true));
+      expect(store.versionsOf(lead).length, 4);
+      store.setForAmp(lead, true);
+      expect(store.versionsOf(store.byId('choo-lo-lead')!).length, 2);
+
+      expect(store.pinned.length, 11);
+      expect(store.pinned.every((t) => t.about.isNotEmpty), true);
+      expect(store.isPinned(lead), false);
+      store.setPinned(lead, true);
+      expect(store.pinned.first.id, 'choo-lo-lead');
+      store.setPinned(store.quick.first, false);
+      expect(store.pinned.length, 11);
+      expect(store.isPinned(store.quick.first), false);
+      store.remove(lead);
+      expect(store.pinned.length, 10);
+    });
+
     test('are still there after a restart', () async {
       final dir = Directory.systemTemp.createTempSync();
       final file = File('${dir.path}/tones.json');
@@ -513,6 +609,11 @@ void main() {
       a.remove(a.byId('choo-lo-lead')!);
       a.setForAmp(a.songs.first, true);
       a.setOriginals([a.quick.last.copyWith(id: 'original-1', title: 'Own')]);
+      a.setPinned(a.byId('metal')!, false);
+      a.setLoop((l) => l
+        ..bpm = 133
+        ..bars = 4
+        ..metronome = true);
       a.phoneInCharge = false;
       a.setUsb((u) => u
         ..recording = 61
@@ -528,6 +629,9 @@ void main() {
       expect(b.isTweaked(b.byId('clean')!), true);
       expect(b.byId('blues')!.guitar.volume, 3);
       expect(b.byId('choo-lo-lead'), null);
+      expect(b.isPinned(b.byId('metal')!), false);
+      expect(b.isPinned(b.byId('clean')!), true);
+      expect([b.loop.bpm, b.loop.bars, b.loop.metronome], [133, 4, true]);
       expect(b.phoneInCharge, false);
       expect(b.usb.recording, 61);
       expect(b.usb.playback, null);
@@ -631,10 +735,18 @@ void main() {
         await settle(t);
         expect(amp.read(Knob.gain).value, before + 30);
         await shot(t, '${name}4_tweaked');
-        await t.tap(find.text('Original'));
+        await t.ensureVisible(find.text('Undo'));
+        await t.tap(find.text('Undo'));
         await settle(t);
         expect(amp.read(Knob.gain).value, before);
+        amp.turn(Knob.gain, before + 5);
+        await settle(t);
+        await t.tap(find.text('Save'));
+        await settle(t);
+        expect(store.isTweaked(quick('dreamy')), true);
+        expect(find.text('Saved'), findsOneWidget);
 
+        await t.ensureVisible(find.text('All settings'));
         await t.tap(find.text('All settings'));
         await settle(t);
         await shot(t, '${name}5_settings');
@@ -650,9 +762,40 @@ void main() {
         await t.tapAt(const Offset(180, 10));
         await settle(t);
 
-        await t.tap(find.text('Set your Pacifica to'));
+        await t.ensureVisible(find.byType(GuitarStrip));
+        await t.tap(find.byType(GuitarStrip));
         await settle(t);
         await shot(t, '${name}8_guitar');
+        await t.tapAt(const Offset(180, 10));
+        await settle(t);
+
+        // one song, three versions, one tap apart
+        amp.play(store.byId('choo-lo-clean')!);
+        await settle(t);
+        await shot(t, '${name}42_versions');
+        await t.ensureVisible(find.text('Overdrive solo'));
+        await t.tap(find.text('Overdrive solo'));
+        await settle(t);
+        expect(amp.tone!.id, 'choo-lo-lead');
+        await t.tap(find.byTooltip('More'));
+        await settle(t);
+        await shot(t, '${name}43_menu');
+        await t.tap(find.text('Save as another version'));
+        await settle(t);
+        await shot(t, '${name}44_new_version');
+        await t.tap(find.text('Solo'));
+        await settle(t);
+        expect(store.versionsOf(amp.tone!).length, 4);
+
+        await t.tap(find.byTooltip('Metronome'));
+        await settle(t);
+        await t.tap(find.text('Start'));
+        await settle(t);
+        expect(phone.calls.any((c) => c.startsWith('tick ')), true);
+        await shot(t, '${name}45_metronome');
+        await t.tap(find.text('Stop'));
+        await settle(t);
+        expect(phone.calls, contains('tickStop'));
         await t.tapAt(const Offset(180, 10));
         await settle(t);
 
@@ -721,9 +864,9 @@ void main() {
         await settle(t);
         expect(phone.calls, contains('label Clean'));
         expect(fake.usbMode, 0x11);
-        await t.tap(find.text('Laptop'));
+        await t.tap(find.text('DAW'));
         await settle(t);
-        await shot(t, '${name}23_laptop_while_recording');
+        await shot(t, '${name}23_daw_while_recording');
         await t.tap(find.text('Record'));
         await settle(t);
 
@@ -749,7 +892,7 @@ void main() {
           'problem': 'The USB cable came out. The recording is saved.'
         });
         await settle(t);
-        // the laptop settings come back once the phone lets go
+        // the computer settings come back once the phone lets go
         expect(fake.usbMode, 1);
         await close(t);
       });
@@ -760,12 +903,12 @@ void main() {
       ('small_', 600.0, 1.0),
       ('bigtext_', 780.0, 1.35)
     ]) {
-      testWidgets('laptop $name', (t) async {
+      testWidgets('computer $name', (t) async {
         await frame(t, h: h, text: text);
         await open(t);
-        await t.tap(find.text('Laptop'));
+        await t.tap(find.text('DAW'));
         await settle(t);
-        await shot(t, '${name}16_laptop');
+        await shot(t, '${name}16_daw');
         await t.tap(find.text('Speaker only'));
         await settle(t);
         expect(fake.guitarHeard, false);
@@ -805,35 +948,86 @@ void main() {
         expect(fake.usbMode, 1);
         expect(phone.calls.where((c) => c == 'loopCheck').length, 1);
         await phone.tell({'state': 'READY', 'loop': 'READY'});
-        Future<void> loop(int s, int at, int len, int has, int on) async {
-          await phone.loop([s, at, len, has, on, 900, 0]);
+        // state, place, length, layers, undone, lag, stumbles, beat, until,
+        // may add, bpm x 10, bars
+        Future<void> loop(int s, int at, int len, int n,
+            {int undone = 0, int beat = 0, int until = 0, int bpm = 0}) async {
+          await phone.loop(
+              [s, at, len, n, undone, 480, 0, beat, until, 1, bpm, bpm > 0 ? 4 : 0]);
           await settle(t);
         }
 
         Future<void> rest() => t.runAsync(() => wait(750));
+        // from the top, ring over, no metronome, 90, 4 beats, free length ...
+        expect(phone.calls.lastWhere((c) => c.startsWith('loopSet')),
+            'loopSet [1.0, 1.0, 0.0, 90.0, 4.0, 0.0, 1.0, 1.0, 0.0, 0.0]');
         final big = find.byKey(const ValueKey('loop-button'));
-        await loop(0, 0, 0, 0, 0);
+        await loop(0, 0, 0, 0);
         await shot(t, '${name}33_loop_empty');
+
+        await t.tap(find.byTooltip('Metronome'));
+        await settle(t);
+        await t.tap(find.text('Counts one bar in before recording'));
+        await settle(t);
+        await t.ensureVisible(find.text('8'));
+        await t.tap(find.text('8'));
+        await settle(t);
+        await shot(t, '${name}46_loop_metronome');
+        await t.tapAt(const Offset(180, 10));
+        await settle(t);
+        await t.tap(find.text('Bass'));
+        await settle(t);
+        expect(phone.calls.lastWhere((c) => c.startsWith('loopSet')),
+            'loopSet [1.0, 1.0, 1.0, 90.0, 4.0, 8.0, 1.0, 1.0, 0.0, 1.0]');
+        await t.tap(find.byTooltip('Looper settings'));
+        await settle(t);
+        await shot(t, '${name}47_loop_settings');
+        await t.tapAt(const Offset(180, 10));
+        await settle(t);
+
         await t.tap(big);
         await t.tap(big); // a wobble of the toe
         await settle(t);
         expect(phone.calls.where((c) => c.startsWith('loopTap')).length, 1);
-        await loop(1, 3400, 0, 0, 0);
+        await loop(5, 0, 21333, 0, beat: 2, until: 3, bpm: 900);
+        await shot(t, '${name}48_loop_counting');
+        await phone.layers([(1, 1, 1, 0, 0)]);
+        await loop(1, 3400, 21333, 1, beat: 2, bpm: 900);
         await shot(t, '${name}34_loop_recording');
-        await loop(2, 5100, 8200, 0, 0);
+        await loop(2, 5100, 8200, 1);
         await shot(t, '${name}35_loop_playing');
         await t.tap(find.byKey(const ValueKey('loop-undo')));
         expect(phone.calls, isNot(contains('loopUndo')));
-        await loop(3, 2000, 8200, 1, 1);
+        await phone.layers([(1, 1, 1, 0, 0), (2, 1, .8, 0, 1), (3, 1, 1, 0, 0)]);
+        await loop(6, 6900, 8200, 3, until: 1300);
+        await shot(t, '${name}49_loop_waiting');
+        await loop(3, 2000, 8200, 3, beat: 1, bpm: 1170);
         await shot(t, '${name}36_loop_adding');
         await rest();
         await t.tap(find.byKey(const ValueKey('loop-undo')));
         await t.pump();
         expect(phone.calls, contains('loopUndo'));
-        await loop(2, 6100, 8200, 1, 0);
+        await loop(2, 6100, 8200, 3, undone: 1);
         expect(find.text('Redo'), findsOneWidget);
+
+        await t.tap(find.byType(LayersStrip));
+        await settle(t);
+        await settle(t);
+        expect(phone.calls.where((c) => c.startsWith('loopCurve')).length, 3);
+        await shot(t, '${name}50_layers');
+        await t.tap(find.text('Mute').first);
+        await t.tap(find.text('Bass').first);
+        await settle(t);
+        expect(phone.calls, contains('loopLayer [1, false, 1.0]'));
+        expect(phone.calls, contains('loopBass [1, true]'));
+        await t.tap(find.byTooltip('Delete layer 1'));
+        await settle(t);
+        expect(phone.calls, contains('loopRemove 1'));
+        await t.tap(find.byTooltip('Back'));
+        await settle(t);
+
         await t.tap(find.byKey(const ValueKey('loop-stop')));
-        await loop(4, 0, 8200, 1, 1);
+        await loop(4, 0, 8200, 3);
         expect(phone.calls, contains('loopStop'));
         await shot(t, '${name}37_loop_stopped');
         await rest();
@@ -842,7 +1036,7 @@ void main() {
         expect(phone.calls, contains('loopClear'));
 
         // the loop goes on behind the other pages, also with another tone
-        await loop(2, 100, 8200, 0, 0);
+        await loop(2, 100, 8200, 1);
         await t.tap(find.byTooltip('Back'));
         await settle(t);
         await shot(t, '${name}38_looper_running');
@@ -881,7 +1075,11 @@ void main() {
       await t.pumpWidget(FrettyApp(amp: amp, recorder: Recorder()));
       await settle(t);
       await shot(t, '40_ours_on_amp');
-      await t.tap(find.text('Bring back originals'));
+      expect(find.text('Bring back originals'), findsNothing);
+      await t.tap(find.text('Mighty Lite connected'));
+      await settle(t);
+      await t.ensureVisible(find.text('Bring back the originals'));
+      await t.tap(find.text('Bring back the originals'));
       await settle(t);
       await shot(t, '41_bring_back');
       await t.tap(find.text('Cancel'));
@@ -973,6 +1171,14 @@ class FakePhone {
           ? call.method
           : '${call.method} ${call.arguments}');
       if (call.method == 'list') return files;
+      if (call.method == 'loopCurve') {
+        final at = {1: 22.0, 2: 9.0, 3: 40.0}[call.arguments] ?? 30;
+        return Float32List.fromList([
+          for (int i = 0; i < 72; i++)
+            (-12 - math.pow((i - at) / 7, 2) + 3 * math.sin(i * .9))
+                .toDouble()
+        ]);
+      }
       return state;
     });
     addTearDown(() => _messenger.setMockMethodCallHandler(_channel, null));
@@ -1012,6 +1218,18 @@ class FakePhone {
   }
 
   Future<void> loop(List<int> v) => _send('loop', Int32List.fromList(v));
+
+  /// id, on, level, undone, bass
+  Future<void> layers(List<(int, int, double, int, int)> all) => _send(
+      'layers',
+      Float32List.fromList([
+        for (final (id, on, level, undone, bass) in all) ...[
+          id.toDouble(), on.toDouble(), level, undone.toDouble(), //
+          bass.toDouble(),
+          for (int i = 0; i < 90; i++)
+            .3 * math.exp(-((i + id * 5) % (12.0 + 5 * id)) / 9),
+        ]
+      ]));
 
   Future<void> play(double loud, int count, {bool recording = true}) async {
     for (int i = 0; i < count; i++) {

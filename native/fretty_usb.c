@@ -892,7 +892,7 @@ void fretty_loop_tap(capture *c, double age) {
   switch (l->state) {
     case LOOP_EMPTY:
       if (!fresh) break;
-      fresh->id = ++l->nextId;
+      fresh->id = 1;
       l->v[0] = fresh;
       l->octaveOf = NULL;
       l->n = 1;
@@ -936,7 +936,11 @@ void fretty_loop_tap(capture *c, double age) {
         old = l->v[--l->n];
         if (l->tail == old) l->tail = NULL;
       }
-      fresh->id = ++l->nextId;
+      for (int id = 1; !fresh->id; id++) {
+        int taken = 0;
+        for (int k = 0; k < l->n; k++) taken |= l->v[k]->id == id;
+        if (!taken) fresh->id = id;
+      }
       l->dub = l->v[l->n++] = fresh;
       l->octaveOf = NULL;
       fresh = NULL;
@@ -1421,6 +1425,10 @@ JNI(jfloatArray, loopCurve)(JNIEnv *env, jclass k, jlong h, jint id, jint steps)
   jfloatArray out = (*env)->NewFloatArray(env, n);
   if (out && n) (*env)->SetFloatArrayRegion(env, out, 0, n, v);
   return out;
+}
+
+JNI(jboolean, loopBass)(JNIEnv *env, jclass k, jlong h, jint id, jboolean on) {
+  return (jboolean)fretty_loop_bass((capture *)(intptr_t)h, id, on);
 }
 
 JNI(jint, giveBack)(JNIEnv *env, jclass k, jint fd, jint iface) {

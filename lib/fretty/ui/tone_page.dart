@@ -1,20 +1,23 @@
 import 'package:flutter/material.dart';
 
 import '../amp.dart';
+import '../recorder.dart';
 import '../tone.dart';
 import 'amp_sheet.dart';
 import 'details_sheet.dart';
 import 'guitar_card.dart';
 import 'knob.dart';
 import 'look.dart';
+import 'metronome.dart';
 import 'settings_page.dart';
 import 'tuner_page.dart';
 
 /// What the amp plays now, with its knobs. The first thing the app shows.
 /// The numbers at the bottom are the amp's own seven presets.
 class AmpView extends StatelessWidget {
-  const AmpView({super.key, required this.amp});
+  const AmpView({super.key, required this.amp, required this.recorder});
   final Amp amp;
+  final Recorder recorder;
 
   static const _knobs = [
     [Knob.gain, Knob.bass, Knob.middle, Knob.treble],
@@ -34,105 +37,211 @@ class AmpView extends StatelessWidget {
           Padding(
               padding: const EdgeInsets.symmetric(horizontal: Look.side),
               child: _top(context, tone)),
-          if (tone == null)
-            Expanded(
-                child: Center(
-                    child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 40),
-              child: Text(
-                  amp.speakerOnly
-                      ? 'Speaker only is on, so the guitar is silent here. '
-                          'Pick a preset or a tone to end it.'
-                      : amp.connected
-                          ? 'Pick a preset or a tone.'
-                          : 'Switch the amp on, and its preset shows here '
-                              'with all its knobs.',
-                  textAlign: TextAlign.center,
-                  style: Look.note),
-            )))
-          else
-            Expanded(
-              child: LayoutBuilder(
+          Expanded(
+            child: LayoutBuilder(
               builder: (context, box) => SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: Look.side),
                 child: ConstrainedBox(
                   constraints: BoxConstraints(minHeight: box.maxHeight),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      _name(tone),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        child: _knobGrid(context),
-                      ),
-                      // nobody knows a guitar setting for the amp's presets
-                      if (amp.store.byId(tone.id) != null && !tone.fromAmp) ...[
-                        GuitarCard(
-                            setup: tone.guitar,
-                            onTap: () => editDetails(context, amp, tone)),
+                      if (tone == null)
+                        _nothing()
+                      else ...[
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _side(_name(tone)),
+                            _versions(context, tone),
+                          ],
+                        ),
+                        _side(_knobGrid(context)),
+                        _side(Column(children: [
+                          // nobody knows a guitar setting for the amp's own
+                          if (amp.store.byId(tone.id) != null &&
+                              !tone.fromAmp) ...[
+                            GuitarStrip(
+                                setup: tone.guitar,
+                                onTap: () => editDetails(context, amp, tone)),
+                            const SizedBox(height: 10),
+                          ],
+                          _buttons(context),
+                        ])),
                       ],
-                      const SizedBox(height: 14),
+                      _picks(context),
                     ],
                   ),
                 ),
               ),
             ),
           ),
-          if (tone != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: Look.side),
-            child: Row(children: [
-              Expanded(
-                  child: Block('Original',
-                      onTap: amp.isTweaked && !amp.busy
-                          ? amp.restoreOriginal
-                          : null)),
-              const SizedBox(width: 8),
-              Expanded(
-                  child: Block('All settings',
-                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => SettingsPage(amp: amp))))),
-              const SizedBox(width: 8),
-              Expanded(
-                  child: Block('Put on amp',
-                      fill: Fill.orange,
-                      onTap: amp.connected && !amp.busy
-                          ? () => showSheet(context, (_) => PutOnAmp(amp: amp))
-                          : null)),
-            ]),
-          ),
-          if (amp.connected) ...[
-            const SizedBox(height: 12),
+          if (amp.connected)
             Padding(
-                padding: const EdgeInsets.symmetric(horizontal: Look.side),
-                child: _presets(context)),
-          ],
-          const SizedBox(height: 12),
+                padding:
+                    const EdgeInsets.fromLTRB(Look.side, 8, Look.side, 12),
+                child: _presets(context, tone)),
         ],
       );
 
-  /// The amp's own seven, like its PRESET button but any of them at once.
-  Widget _presets(BuildContext context) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+  static Widget _side(Widget child) => Padding(
+      padding: const EdgeInsets.fromLTRB(Look.side, 0, Look.side, 10),
+      child: child);
+
+  Widget _nothing() => Padding(
+        padding: const EdgeInsets.fromLTRB(40, 120, 40, 40),
+        child: Text(
+            amp.speakerOnly
+                ? 'Speaker only is on, so the guitar is silent here. '
+                    'Pick a preset or a tone to end it.'
+                : amp.connected
+                    ? 'Pick a preset or a tone.'
+                    : 'Switch the amp on, and its preset shows here '
+                        'with all its knobs.',
+            textAlign: TextAlign.center,
+            style: Look.note),
+      );
+
+  Widget _buttons(BuildContext context) {
+    final on = amp.isChanged && !amp.busy;
+    return Row(children: [
+      Expanded(child: Block('Undo', onTap: on ? amp.undo : null)),
+      const SizedBox(width: 8),
+      Expanded(
+          child: Block('Save',
+              fill: Fill.orange,
+              onTap: on ? () => saveNow(context, amp) : null)),
+      const SizedBox(width: 8),
+      Expanded(
+          child: Block('All settings',
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => SettingsPage(amp: amp))))),
+    ]);
+  }
+
+  /// The rhythm, the solo and so on of the same song, one tap apart.
+  Widget _versions(BuildContext context, Tone tone) {
+    final all = amp.store.versionsOf(tone);
+    if (all.length < 2) return const SizedBox(height: 8);
+    return SizedBox(
+      height: 54,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(Look.side, 4, Look.side, 10),
         children: [
-          Row(children: [
-            const Expanded(
-                child: Text('Presets on the amp', style: Look.heading)),
-            if (amp.hasOursOnAmp)
-              InkWell(
-                onTap: amp.busy ? null : () => bringBackOriginals(context, amp),
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 4, horizontal: 4),
-                  child: Text('Bring back originals',
-                      style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: Look.accent)),
+          for (final v in all)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: _pill(v.version, v.id == tone.id,
+                  amp.busy || v.id == tone.id ? null : () => amp.play(v)),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _pill(String name, bool on, VoidCallback? onTap) => Semantics(
+        button: true,
+        selected: on,
+        child: Material(
+          color: on ? Look.ink : Look.tile,
+          borderRadius: BorderRadius.circular(20),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Container(
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(name,
+                  style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w600,
+                      color: on ? Colors.white : Look.ink)),
+            ),
+          ),
+        ),
+      );
+
+  /// Tones within reach, with what they are good for.
+  Widget _picks(BuildContext context) {
+    final tones = amp.store.pinned;
+    if (tones.isEmpty) return const SizedBox();
+    final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3);
+    return SizedBox(
+      height: 76 * scale,
+      child: ListView.separated(
+        key: const PageStorageKey('picks'),
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: Look.side),
+        itemCount: tones.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (context, i) {
+          final t = tones[i];
+          final on = t.id == amp.tone?.id;
+          return SizedBox(
+            width: 148 * scale,
+            child: Material(
+              color: on ? Look.ink : Look.tile,
+              borderRadius: Look.radius,
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: amp.busy ? null : () => amp.play(t),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 9, 10, 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(t.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Look.body.copyWith(
+                              fontSize: 16,
+                              color: on ? Colors.white : Look.ink)),
+                      Text(t.about,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Look.note.copyWith(
+                              fontSize: 13.5,
+                              height: 1.2,
+                              color:
+                                  on ? const Color(0xFFC9CDD3) : Look.soft)),
+                    ],
+                  ),
                 ),
               ),
-          ]),
-          const SizedBox(height: 6),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// The amp's own seven, like its PRESET button but any of them at once.
+  Widget _presets(BuildContext context, Tone? tone) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: 30,
+            child: Row(children: [
+              const Expanded(
+                  child: Text('Presets on the amp', style: Look.heading)),
+              if (tone != null && !amp.isPlayingPreset(amp.channel))
+                InkWell(
+                  onTap: amp.busy
+                      ? null
+                      : () => showSheet(context, (_) => PutOnAmp(amp: amp)),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+                    child: Text('Put on amp',
+                        style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: Look.accent)),
+                  ),
+                ),
+            ]),
+          ),
+          const SizedBox(height: 2),
           Row(children: [
             for (int i = 0; i < 7; i++) ...[
               if (i > 0) const SizedBox(width: 6),
@@ -140,7 +249,7 @@ class AmpView extends StatelessWidget {
                 child: Semantics(
                   label: 'Preset ${i + 1}',
                   child: Block('${i + 1}',
-                      height: 48,
+                      height: 46,
                       textSize: 18,
                       fill: amp.isPlayingPreset(i) ? Fill.black : Fill.grey,
                       onTap: amp.busy ? null : () => amp.selectPreset(i)),
@@ -154,7 +263,21 @@ class AmpView extends StatelessWidget {
   Widget _top(BuildContext context, Tone? tone) => Row(
         children: [
           Expanded(child: AmpLine(amp: amp)),
+          ValueListenableBuilder(
+            valueListenable: recorder.ticking,
+            builder: (context, bool on, _) => IconButton(
+                tooltip: 'Metronome',
+                onPressed: () => showSheet(
+                    context,
+                    (_) => MetronomeSheet(
+                        store: amp.store, recorder: recorder)),
+                icon: MetronomeMark(
+                    on: on, color: on ? Look.accent : Look.ink)),
+          ),
           TextButton(
+              style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(48, 48)),
               onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => TunerScreen(amp: amp))),
               child: const Text('Tuner',
@@ -181,6 +304,12 @@ class AmpView extends StatelessWidget {
             editDetails(context, amp, tone);
           case 'copy':
             saveCopy(context, amp, tone);
+          case 'version':
+            saveCopy(context, amp, tone, version: true);
+          case 'pin':
+            amp.store.setPinned(tone, !amp.store.isPinned(tone));
+          case 'back':
+            amp.restoreOriginal();
           case 'move':
             amp.store.setForAmp(tone, !tone.forAmp);
             Look.say(context,
@@ -193,7 +322,18 @@ class AmpView extends StatelessWidget {
         if (ours && !tone.fromAmp)
           const PopupMenuItem(
               value: 'edit', child: Text('Name and guitar settings')),
-        const PopupMenuItem(value: 'copy', child: Text('Save as a new song')),
+        const PopupMenuItem(
+            value: 'version', child: Text('Save as another version')),
+        const PopupMenuItem(value: 'copy', child: Text('Save as new')),
+        if (ours && !tone.fromAmp)
+          PopupMenuItem(
+              value: 'pin',
+              child: Text(amp.store.isPinned(tone)
+                  ? 'Take off the first page'
+                  : 'Keep on the first page')),
+        if (amp.store.isTweaked(tone))
+          const PopupMenuItem(
+              value: 'back', child: Text('Back to how it came')),
         if (ours && !tone.quick && !tone.fromAmp) ...[
           PopupMenuItem(
               value: 'move',
@@ -231,17 +371,20 @@ class AmpView extends StatelessWidget {
     }
   }
 
-  Widget _name(Tone tone) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(tone.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Look.title),
-          Text(tone.part.isEmpty ? 'Fretty tone' : tone.part,
+  Widget _name(Tone tone) {
+    final several = amp.store.versionsOf(tone).length > 1;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(tone.title,
+            maxLines: 1, overflow: TextOverflow.ellipsis, style: Look.title),
+        // with several versions the buttons below say which one it is
+        if (!several && tone.about.isNotEmpty)
+          Text(tone.about,
               maxLines: 1, overflow: TextOverflow.ellipsis, style: Look.note),
-        ],
-      );
+      ],
+    );
+  }
 
   Widget _knobGrid(BuildContext context) => LayoutBuilder(
         builder: (context, box) {
@@ -249,7 +392,7 @@ class AmpView extends StatelessWidget {
           return Column(
             children: [
               for (final row in _knobs) ...[
-                if (row != _knobs.first) const SizedBox(height: 18),
+                if (row != _knobs.first) const SizedBox(height: 12),
                 Row(
                   children: [
                     for (final k in row)
@@ -260,7 +403,7 @@ class AmpView extends StatelessWidget {
                             size: size,
                             reading: amp.read(k),
                             onTurn: (v) => amp.turn(k, v),
-                            onReset: () => amp.turn(k, amp.originalValue(k)),
+                            onReset: () => amp.turn(k, amp.savedValue(k)),
                           ),
                         ),
                       ),

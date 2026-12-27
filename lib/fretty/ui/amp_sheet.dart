@@ -335,6 +335,20 @@ Future<void> bringBackOriginals(BuildContext context, Amp amp) async {
             : 'The amp did not answer. Turn it off and on, then try again.')));
 }
 
+/// Keeps the knobs as they are now, and says where.
+Future<void> saveNow(BuildContext context, Amp amp) async {
+  final own = amp.tone != null && amp.store.byId(amp.tone!.id)?.fromAmp != false;
+  final r = await amp.save();
+  if (!context.mounted) return;
+  Look.say(
+      context,
+      r != SaveResult.done
+          ? saveProblem(r)
+          : own
+              ? 'Saved on the amp as preset ${amp.channel + 1}'
+              : 'Saved');
+}
+
 String saveProblem(SaveResult r) => switch (r) {
       SaveResult.done => 'Saved',
       SaveResult.noAnswer => 'The amp did not answer. Try once more.',

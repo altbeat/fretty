@@ -6,7 +6,7 @@ import '../amp.dart';
 import '../recorder.dart';
 import 'amp_sheet.dart';
 import 'cables.dart';
-import 'laptop_view.dart';
+import 'computer_view.dart';
 import 'look.dart';
 
 /// Record what comes out of the amp, by USB.

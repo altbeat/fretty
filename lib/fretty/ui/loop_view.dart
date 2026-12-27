@@ -6,9 +6,12 @@ import 'package:flutter/services.dart';
 import '../amp.dart';
 import '../looper.dart';
 import '../recorder.dart';
+import '../tone.dart';
 import 'amp_sheet.dart';
 import 'cables.dart';
+import 'layers_page.dart';
 import 'look.dart';
+import 'metronome.dart';
 
 /// What the looper needs, and the way into it.
 class LoopView extends StatefulWidget {
@@ -68,7 +71,9 @@ class _LoopViewState extends State<LoopView> {
             ],
             const SizedBox(height: 26),
             for (final (what, how) in const [
-              ('Tap', 'Record, then loop it, then add a layer'),
+              ('Tap', 'Records, then loops, then adds a layer'),
+              ('Bass', 'Your next layer comes back one octave lower. Pick '
+                  'single notes with a clean tone'),
               ('Undo', 'Takes off the last layer, or puts it back'),
               ('Stop', 'Stops the loop. Once stopped it becomes Clear'),
             ])
@@ -82,9 +87,7 @@ class _LoopViewState extends State<LoopView> {
                   ],
                 ),
               ),
-            const Text(
-                'A bare toe works on the screen, a shoe does not. '
-                'You can change tones while a loop plays.',
+            const Text('A bare toe works on the screen, a shoe does not.',
                 style: Look.note),
           ],
         ),
@@ -108,7 +111,8 @@ class LoopPage extends StatefulWidget {
 
 class _LoopPageState extends State<LoopPage> {
   Recorder get rec => widget.recorder;
-  static double _volume = 1;
+  Looper get looper => widget.looper;
+  LoopSettings get set => widget.amp.store.loop;
 
   @override
   void initState() {
@@ -140,7 +144,8 @@ class _LoopPageState extends State<LoopPage> {
         child: Scaffold(
           body: SafeArea(
             child: ListenableBuilder(
-              listenable: rec,
+              listenable: Listenable.merge(
+                  [rec, rec.layers, widget.amp.store, looper.bass]),
               builder: (context, _) => ValueListenableBuilder(
                 valueListenable: rec.loop,
                 builder: (context, Loop l, _) => _page(context, l),
@@ -157,29 +162,61 @@ class _LoopPageState extends State<LoopPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Row(children: [
-            IconButton(
-                tooltip: 'Back',
-                onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(Icons.arrow_back, color: Look.ink)),
-            const SizedBox(width: 4),
-            const Text('Loop volume', style: Look.note),
-            Expanded(
-              child: Slider(
-                  value: _volume,
-                  max: 1.5,
-                  semanticFormatterCallback: (v) =>
-                      'Loop volume ${(v * 100).round()}',
-                  onChanged: ready
-                      ? (v) {
-                          setState(() => _volume = v);
-                          rec.loopVolume(v);
-                        }
-                      : null),
-            ),
-          ]),
+          padding: const EdgeInsets.fromLTRB(4, 0, 12, 0),
+          child: SizedBox(
+            height: 52,
+            child: Row(children: [
+              IconButton(
+                  tooltip: 'Back',
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.arrow_back, color: Look.ink)),
+              const Spacer(),
+              _Chip(
+                  name: 'Metronome',
+                  on: set.metronome,
+                  onTap: () => showSheet(
+                      context,
+                      (_) => MetronomeSheet(
+                          store: widget.amp.store,
+                          recorder: rec,
+                          looper: looper)),
+                  child: (color) => Row(children: [
+                        MetronomeMark(on: set.metronome, color: color),
+                        const SizedBox(width: 7),
+                        Text(
+                            set.metronome
+                                ? '${l.bpm > 0 ? l.bpm : set.bpm}'
+                                : 'Off',
+                            textScaler: TextScaler.noScaling,
+                            style: _chipText.copyWith(color: color)),
+                      ])),
+              const SizedBox(width: 8),
+              _Chip(
+                  name: 'Next layer as bass',
+                  on: looper.bass.value,
+                  onTap: () => looper.bass.value = !looper.bass.value,
+                  child: (color) => Text('Bass',
+                      textScaler: TextScaler.noScaling,
+                      style: _chipText.copyWith(color: color))),
+              const SizedBox(width: 8),
+              _Chip(
+                  name: 'Looper settings',
+                  on: false,
+                  onTap: () => showSheet(context,
+                      (_) => LoopSheet(amp: widget.amp, recorder: rec)),
+                  child: (color) => Icon(Icons.tune, size: 21, color: color)),
+            ]),
+          ),
         ),
+        if (rec.layers.value.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: LayersStrip(
+                layers: rec.layers.value,
+                loop: l,
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => LayersPage(recorder: rec)))),
+          ),
         Expanded(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
@@ -211,10 +248,10 @@ class _LoopPageState extends State<LoopPage> {
                   key: const ValueKey('loop-undo'),
                   rest: const Duration(milliseconds: 500),
                   back: Look.tile,
-                  onDown: ready && l.hasLayer ? (_) => rec.loopUndo() : null,
+                  onDown: ready && l.canUndo ? (_) => rec.loopUndo() : null,
                   child: _label(
-                      l.hasLayer && !l.layerOn ? 'Redo' : 'Undo',
-                      ready && l.hasLayer),
+                      l.canUndo && l.undone ? 'Redo' : 'Undo',
+                      ready && l.canUndo),
                 ),
               ),
               const SizedBox(width: 12),
@@ -254,25 +291,39 @@ class _LoopPageState extends State<LoopPage> {
             : switch (l.state) {
                 LoopState.empty => (
                     'Tap to record',
-                    'Then play',
+                    set.metronome
+                        ? 'One bar is counted in'
+                        : 'Recording starts at once',
                     Look.tile,
                     Look.ink
                   ),
+                LoopState.counting => (
+                    '${l.until}',
+                    'Get ready',
+                    Look.ink,
+                    Colors.white
+                  ),
                 LoopState.recording => (
                     'Recording',
-                    'Tap to loop it',
+                    l.length > 0 ? 'Loops by itself' : 'Tap to loop it',
                     Look.accent,
                     Colors.white
                   ),
                 LoopState.playing => (
                     'Playing',
-                    'Tap to add a layer',
+                    l.mayAdd ? 'Tap to add a layer' : 'No room for more layers',
                     Look.green,
+                    Colors.white
+                  ),
+                LoopState.waiting => (
+                    (l.until / 1000).clamp(0, 999).toStringAsFixed(1),
+                    'The layer starts with the loop',
+                    Look.ink,
                     Colors.white
                   ),
                 LoopState.adding => (
                     'Adding',
-                    'Tap when done',
+                    set.fromTop ? 'Ends with the loop' : 'Tap when done',
                     Look.accent,
                     Colors.white
                   ),
@@ -284,7 +335,10 @@ class _LoopPageState extends State<LoopPage> {
                   ),
               };
     final recording = l.state == LoopState.recording;
-    final time = !ready || l.state == LoopState.empty
+    final time = !ready ||
+            l.state == LoopState.empty ||
+            l.state == LoopState.counting ||
+            l.state == LoopState.waiting
         ? ''
         : ((recording ? l.place : l.length) / 1000).toStringAsFixed(1);
     return Semantics(
@@ -302,9 +356,7 @@ class _LoopPageState extends State<LoopPage> {
           return SizedBox.square(
             dimension: size,
             child: CustomPaint(
-              painter: _Ring(
-                  !recording && l.length > 0 ? l.place / l.length : 0,
-                  front),
+              painter: _Ring(l.length > 0 ? l.place / l.length : 0, front),
               child: Padding(
                 padding: EdgeInsets.all(size * .13),
                 child: FittedBox(
@@ -312,6 +364,10 @@ class _LoopPageState extends State<LoopPage> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (ready && l.beat > 0) ...[
+                        _Beats(count: set.beats, at: l.beat, color: front),
+                        const SizedBox(height: 10),
+                      ],
                       if (time.isNotEmpty)
                         Text('$time s',
                             style: TextStyle(
@@ -323,7 +379,13 @@ class _LoopPageState extends State<LoopPage> {
                                 ])),
                       Text(title,
                           style: TextStyle(
-                              fontSize: 44,
+                              fontSize: l.state == LoopState.counting ||
+                                      l.state == LoopState.waiting
+                                  ? 84
+                                  : 44,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures()
+                              ],
                               height: 1.25,
                               fontWeight: FontWeight.w700,
                               color: front)),
@@ -347,6 +409,132 @@ class _LoopPageState extends State<LoopPage> {
       ),
     );
   }
+}
+
+const _chipText = TextStyle(
+    fontSize: 16,
+    fontWeight: FontWeight.w700,
+    fontFeatures: [FontFeature.tabularFigures()]);
+
+/// A small switch at the top, out of the toe's way.
+class _Chip extends StatelessWidget {
+  const _Chip(
+      {required this.name,
+      required this.on,
+      required this.onTap,
+      required this.child});
+  final String name;
+  final bool on;
+  final VoidCallback onTap;
+  final Widget Function(Color) child;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        selected: on,
+        label: name,
+        child: Tooltip(
+          message: name,
+          child: Material(
+            color: on ? Look.ink : Look.tile,
+            borderRadius: BorderRadius.circular(22),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              child: Container(
+                  height: 42,
+                  constraints: const BoxConstraints(minWidth: 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Center(
+                      widthFactor: 1, child: child(on ? Colors.white : Look.ink))),
+            ),
+          ),
+        ),
+      );
+}
+
+class _Beats extends StatelessWidget {
+  const _Beats({required this.count, required this.at, required this.color});
+  final int count, at;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) =>
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        for (int i = 1; i <= count; i++)
+          Container(
+              margin: const EdgeInsets.symmetric(horizontal: 5),
+              width: 13,
+              height: 13,
+              decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: i == at ? color : color.withValues(alpha: .25))),
+      ]);
+}
+
+/// How layers start, how joins sound, how loud the loop is.
+class LoopSheet extends StatelessWidget {
+  const LoopSheet({super.key, required this.amp, required this.recorder});
+  final Amp amp;
+  final Recorder recorder;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: amp.store,
+        builder: (context, _) {
+          final s = amp.store.loop;
+          final stumbles = recorder.loop.value.stumbles;
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(Look.side, 20, Look.side, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Looper settings', style: Look.title),
+                const SizedBox(height: 10),
+                SwitchLine(
+                    title: 'Layers start with the loop',
+                    note: s.fromTop
+                        ? 'Tap any time. The layer waits for the start and '
+                            'takes one turn'
+                        : 'A layer starts when you tap and goes on until you '
+                            'tap again',
+                    value: s.fromTop,
+                    onChanged: (v) =>
+                        amp.store.setLoop((s) => s.fromTop = v)),
+                SwitchLine(
+                    title: 'Let notes ring over',
+                    note: 'The last note fades into the start of the loop',
+                    value: s.ring,
+                    onChanged: (v) => amp.store.setLoop((s) => s.ring = v)),
+                const SizedBox(height: 10),
+                Row(children: [
+                  const Text('Loop volume', style: Look.body),
+                  Expanded(
+                    child: Slider(
+                        value: s.volume,
+                        max: 1.5,
+                        semanticFormatterCallback: (v) =>
+                            'Loop volume ${(v * 100).round()}',
+                        onChanged: (v) {
+                          amp.store.setLoop((s) => s.volume = v);
+                          recorder.loopVolume(v);
+                        }),
+                  ),
+                ]),
+                if (stumbles > 0) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                      'The phone was too slow $stumbles '
+                      '${stumbles == 1 ? 'time' : 'times'}, which makes short '
+                      'gaps. Turning battery saver off helps.',
+                      style: Look.note),
+                ],
+              ],
+            ),
+          );
+        },
+      );
 }
 
 /// A surface that answers the moment it is touched, not when the toe leaves,

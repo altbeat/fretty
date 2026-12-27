@@ -6,7 +6,7 @@ import '../amp.dart';
 import '../looper.dart';
 import '../recorder.dart';
 import '../tone.dart';
-import 'laptop_view.dart';
+import 'computer_view.dart';
 import 'look.dart';
 import 'loop_view.dart';
 import 'record_view.dart';
@@ -117,11 +117,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               child: ListenableBuilder(
                 listenable: Listenable.merge([amp, amp.store]),
                 builder: (context, _) => switch (_tab) {
-                  0 => AmpView(amp: amp),
+                  0 => AmpView(amp: amp, recorder: recorder),
                   1 => TonesView(amp: amp, place: _place, onPick: _open),
                   2 => LoopView(amp: amp, recorder: recorder, looper: _looper),
                   3 => RecordView(amp: amp, recorder: recorder),
-                  _ => LaptopView(amp: amp),
+                  _ => ComputerView(amp: amp),
                 },
               ),
             ),
@@ -150,7 +150,7 @@ class _Tabs extends StatelessWidget {
               (1, 'Tones'),
               (2, 'Looper'),
               (3, 'Record'),
-              (4, 'Laptop')
+              (4, 'DAW')
             ])
               Expanded(
                 child: Semantics(

@@ -35,7 +35,7 @@ typedef struct {
   double lastIn;    // when the latest came, in ms
   float *hist, *said, *noise;  // noise = all that went out
   layer *v[LAYERS];
-  int n, nextId;
+  int n;
   int64_t max, start, len;
   int64_t stopAt;   // where the first recording ends, -1 while unknown
   int state;

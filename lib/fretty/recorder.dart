@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -10,20 +11,80 @@ enum RecorderState { off, noAmp, asking, denied, ready, recording, failed }
 
 enum LoopSetup { off, measuring, measured, checking, ready, failed }
 
-enum LoopState { empty, recording, playing, adding, stopped }
+enum LoopState {
+  empty,
+  recording,
+  playing,
+  adding,
+  stopped,
+  counting,
+  waiting
+}
 
 /// Where the loop stands.
 @immutable
 class Loop {
   final LoopState state;
   final int place, length; // ms
-  final bool hasLayer, layerOn;
+  final int layers;
+  final bool undone; // the latest layer was taken off
+  final int stumbles; // times the phone was too slow
+  final int beat; // in the bar, from 1, or 0
+  final int until; // beats until recording, or ms until a layer starts
+  final bool mayAdd;
+  final int bpm, bars; // of the loop, 0 without one
+
   const Loop(
-      [this.state = LoopState.empty,
+      {this.state = LoopState.empty,
       this.place = 0,
       this.length = 0,
-      this.hasLayer = false,
-      this.layerOn = false]);
+      this.layers = 0,
+      this.undone = false,
+      this.stumbles = 0,
+      this.beat = 0,
+      this.until = 0,
+      this.mayAdd = false,
+      this.bpm = 0,
+      this.bars = 0});
+
+  factory Loop.read(List<int> v) => Loop(
+      state: LoopState.values[v[0]],
+      place: v[1],
+      length: v[2],
+      layers: v[3],
+      undone: v[4] != 0,
+      stumbles: v[6],
+      beat: v[7],
+      until: v[8],
+      mayAdd: v[9] != 0,
+      bpm: (v[10] / 10).round(),
+      bars: v[11]);
+
+  bool get canUndo => layers > 1;
+  bool get turning =>
+      state == LoopState.playing ||
+      state == LoopState.adding ||
+      state == LoopState.waiting;
+}
+
+/// One layer of the loop.
+@immutable
+class LoopLayer {
+  final int id;
+  final bool on, undone, bass;
+  final double level;
+  final List<double> shape; // its loudness along the loop
+  const LoopLayer(
+      this.id, this.on, this.level, this.undone, this.bass, this.shape);
+
+  bool get heard => on && !undone;
+
+  static const _steps = 90;
+  static List<LoopLayer> read(List<double> v) => [
+        for (int i = 0; i + 5 + _steps <= v.length; i += 5 + _steps)
+          LoopLayer(v[i].toInt(), v[i + 1] != 0, v[i + 2], v[i + 3] != 0,
+              v[i + 4] != 0, v.sublist(i + 5, i + 5 + _steps)),
+      ];
 }
 
 class Recording {
@@ -61,6 +122,10 @@ class Recorder extends ChangeNotifier {
 
   /// Changes many times a second.
   final ValueNotifier<Loop> loop = ValueNotifier(const Loop());
+  final ValueNotifier<List<LoopLayer>> layers = ValueNotifier(const []);
+
+  /// The metronome outside the looper.
+  final ValueNotifier<bool> ticking = ValueNotifier(false);
 
   /// How the latest recording measured.
   String last = '';
@@ -82,8 +147,11 @@ class Recorder extends ChangeNotifier {
     if (call.method == 'state') _read(call.arguments as Map);
     if (call.method == 'loop') {
       final v = (call.arguments as List).cast<int>();
-      loop.value =
-          Loop(LoopState.values[v[0]], v[1], v[2], v[3] != 0, v[4] != 0);
+      loop.value = Loop.read(v);
+    }
+    if (call.method == 'layers') {
+      layers.value =
+          LoopLayer.read((call.arguments as List).cast<num>().map((x) => x.toDouble()).toList());
     }
     if (call.method == 'level') {
       final m = call.arguments as Map;
@@ -124,7 +192,10 @@ class Recorder extends ChangeNotifier {
       _ => LoopSetup.off,
     };
     loopProblem = m['loopProblem'] as String? ?? '';
-    if (loopSetup != LoopSetup.ready) loop.value = const Loop();
+    if (loopSetup != LoopSetup.ready) {
+      loop.value = const Loop();
+      layers.value = const [];
+    }
     last = m['last'] as String? ?? '';
     canShare = m['canShare'] as bool? ?? true;
     playing = m['playing'] as String?;
@@ -210,6 +281,35 @@ class Recorder extends ChangeNotifier {
   Future<void> loopClear() => _do('loopClear');
   Future<void> loopVolume(double v) => _do('loopVolume', v);
   Future<void> loopClose() => _do('loopClose');
+  Future<void> loopSet(List<double> wishes) =>
+      _do('loopSet', Float64List.fromList(wishes));
+  Future<void> loopLayer(LoopLayer l, {bool? on, double? level}) =>
+      _do('loopLayer', [l.id, on ?? l.on, level ?? l.level]);
+  Future<void> loopRemove(LoopLayer l) => _do('loopRemove', l.id);
+  Future<void> loopBass(LoopLayer l, bool on) => _do('loopBass', [l.id, on]);
+
+  /// How strong a layer is from low to high, in dB. Empty when it can't tell.
+  Future<List<double>> loopCurve(LoopLayer l) async {
+    try {
+      final v = await _channel.invokeMethod('loopCurve', l.id);
+      return v is List ? v.cast<num>().map((x) => x.toDouble()).toList() : [];
+    } on MissingPluginException {
+      return [];
+    } on PlatformException {
+      return [];
+    }
+  }
+
+  Future<void> tick(int bpm, int beats, double level) {
+    ticking.value = true;
+    return _do('tick',
+        Float64List.fromList([bpm.toDouble(), beats.toDouble(), level]));
+  }
+
+  Future<void> tickStop() {
+    ticking.value = false;
+    return _do('tickStop');
+  }
 
   Future<void> delete(Recording r) async {
     await _do('delete', r.id);

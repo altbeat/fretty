@@ -8,9 +8,9 @@ class Look {
   static const tile = Color(0xFFF0F1F3);
   static const line = Color(0xFFE2E4E8);
   static const accent = Color(0xFFD4490C);
-  static const sand = Color(0xFFF5F0E9);
   static const green = Color(0xFF1C9A57);
   static const idle = Color(0xFFA9AEB6);
+  static const cream = Color(0xFFF7EEDC);
   static const radius = BorderRadius.all(Radius.circular(12));
   static const side = 20.0;
 

@@ -5,9 +5,9 @@ import '../tone.dart';
 import 'amp_sheet.dart';
 import 'look.dart';
 
-/// The amp on the laptop's USB port.
-class LaptopView extends StatelessWidget {
-  const LaptopView({super.key, required this.amp});
+/// The amp on the computer's USB port.
+class ComputerView extends StatelessWidget {
+  const ComputerView({super.key, required this.amp});
   final Amp amp;
 
   @override
@@ -16,28 +16,28 @@ class LaptopView extends StatelessWidget {
     final usb = amp.store.usb;
     final ready = amp.connected && !amp.busy && !amp.forPhone;
     return ListView(
-      key: const PageStorageKey('laptop'),
+      key: const PageStorageKey('computer'),
       padding: const EdgeInsets.fromLTRB(Look.side, 4, Look.side, 24),
       children: [
         AmpLine(amp: amp),
         const SizedBox(height: 4),
-        const Text('Laptop', style: Look.title),
+        const Text('Computer', style: Look.title),
         const SizedBox(height: 4),
-        const Text('Amp to laptop by USB. Phone to amp by Bluetooth.',
+        const Text('Amp to computer by USB. Phone to amp by Bluetooth.',
             style: Look.note),
         const SizedBox(height: 18),
         _speaker(on, ready),
         if (on) ...[
           const SizedBox(height: 14),
-          _hear('Guitar Rig open', 'Your guitar through Guitar Rig'),
-          _hear('Guitar Rig closed', 'Silence from the guitar'),
+          _hear('Amp plugin open', 'Your guitar through the plugin'),
+          _hear('Amp plugin closed', 'Silence from the guitar'),
         ],
         if (!ready && !amp.busy) ...[
           const SizedBox(height: 14),
           Text(
               amp.forPhone
                   ? 'The phone has the USB cable now and is recording from it. '
-                      'Plug the amp into the laptop to use this page.'
+                      'Plug the amp into the computer to use this page.'
                   : 'Connect the amp to change these.',
               style: Look.note),
         ],
@@ -46,11 +46,11 @@ class LaptopView extends StatelessWidget {
         const SizedBox(height: 12),
         if (on)
           const Text(
-              'Speaker only looks after what the laptop records and hears. '
+              'Speaker only looks after what the computer records and hears. '
               'Turn it off to choose yourself.',
               style: Look.note)
         else ...[
-          const Text('The laptop records', style: Look.body),
+          const Text('The computer records', style: Look.body),
           const SizedBox(height: 8),
           Row(children: [
             for (final (mode, name) in const [
@@ -75,17 +75,17 @@ class LaptopView extends StatelessWidget {
                 UsbMode.plain =>
                   'The guitar with no effects. You still hear your tone.',
                 UsbMode.reamp =>
-                  'The laptop’s sound goes through the tone. The guitar is '
+                  'The computer’s sound goes through the tone. The guitar is '
                       'silent.',
               },
               style: Look.note),
           if (usb.mode == UsbMode.tone) ...[
             const SizedBox(height: 14),
             LevelRow(
-                label: 'Guitar and laptop mix',
-                note: '0 plays only the guitar, 100 only the laptop',
-                value: usb.laptopShare,
-                onChanged: ready ? amp.setLaptopShare : null),
+                label: 'Guitar and computer mix',
+                note: '0 plays only the guitar, 100 only the computer',
+                value: usb.computerShare,
+                onChanged: ready ? amp.setComputerShare : null),
             const SizedBox(height: 8),
             _loopback(ready, usb.loopback),
           ],
@@ -93,13 +93,13 @@ class LaptopView extends StatelessWidget {
         const SizedBox(height: 14),
         LevelRow(
             label: 'Recording level',
-            note: 'How loud the laptop hears you',
+            note: 'How loud the computer hears you',
             value: usb.recording,
             onChanged: ready ? amp.setRecordingLevel : null),
         const SizedBox(height: 12),
         LevelRow(
             label: 'Playback level',
-            note: 'How loud the laptop plays through the amp',
+            note: 'How loud the computer plays through the amp',
             value: usb.playback,
             onChanged: ready ? amp.setPlaybackLevel : null),
         const SizedBox(height: 14),
@@ -133,8 +133,8 @@ class LaptopView extends StatelessWidget {
                       const SizedBox(height: 2),
                       Text(
                           on
-                              ? 'Amp effects are off. The laptop makes the sound.'
-                              : 'For Guitar Rig and other amp plugins',
+                              ? 'Amp effects are off. The computer makes the sound.'
+                              : 'For amp plugins on the computer',
                           style: Look.note.copyWith(
                               color: on ? const Color(0xFFC9CDD3) : Look.soft)),
                     ],
@@ -172,7 +172,7 @@ class LaptopView extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('Loopback', style: Look.body),
-                  Text('Also record music played over Bluetooth',
+                  Text('Also record what the computer plays',
                       style: Look.note),
                 ],
               ),
